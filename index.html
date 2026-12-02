@@ -1,0 +1,3609 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Raio-X Fiscal — Analisador Inteligente de Notas Fiscais</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap');
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+
+    .font-mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .animate-fade-in {
+      animation: fadeIn 0.22s ease-out forwards;
+    }
+
+    .dropzone-active {
+      border-color: #2563eb !important;
+      background-color: #eff6ff !important;
+    }
+
+    /* Impressão limpa do DANFE gerado */
+    @media print {
+      body * { visibility: hidden; }
+      #danfePrintArea, #danfePrintArea * { visibility: visible; }
+      #danfePrintArea {
+        position: fixed;
+        inset: 0;
+        background: #ffffff;
+        padding: 16px;
+        margin: 0;
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ===================================================================== -->
+  <!-- CABEÇALHO                                                             -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/90">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Marca -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 truncate">Raio-X Fiscal</h1>
+            <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide bg-emerald-50 text-emerald-700 border border-emerald-200">
+              SEGURO &amp; LOCAL
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 truncate">NF-e, NFC-e, CT-e, NFS-e, Cancelamentos e Reforma Tributária 2026</p>
+        </div>
+      </div>
+
+      <!-- Ações e Navegação -->
+      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+        <!-- Selo automático de CNPJ reconhecido nas notas (somente leitura) -->
+        <div id="autoCnpjBadge" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold" title="CNPJ identificado automaticamente nas notas carregadas">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span class="text-[10px] uppercase tracking-wider text-emerald-600 font-bold">CNPJ:</span>
+          <span id="autoCnpjText" class="font-mono font-bold"></span>
+          <button id="btnResetPerspective" type="button" onclick="resetPerspectiveCnpj()" class="hidden ml-1 text-[10px] underline hover:text-emerald-950" title="Voltar à detecção automática">auto</button>
+        </div>
+
+        <!-- Botão API SEFAZ -->
+        <button
+          id="sefazStatusBtn"
+          type="button"
+          onclick="openSefazModal()"
+          class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-all shadow-xs"
+          title="Configurar API fiscal para baixar XML e DANFE pela chave de 44 dígitos"
+        >
+          <span id="sefazDot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span id="sefazBtnLabel" class="hidden sm:inline">API SEFAZ</span>
+        </button>
+
+        <!-- Alternador Analisar / Consolidado -->
+        <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+          <button
+            id="tabAnalyze"
+            type="button"
+            onclick="switchMainView('analyze')"
+            class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-blue-700 shadow-xs"
+          >
+            Analisar Nota
+          </button>
+          <button
+            id="tabConsolidated"
+            type="button"
+            onclick="switchMainView('consolidated')"
+            class="px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5"
+          >
+            <span>Consolidado</span>
+            <span id="docCountBadge" class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-200 text-slate-700">0</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- CONTEÚDO PRINCIPAL                                                    -->
+  <!-- ===================================================================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- ABA 1: ANALISAR NOTA -->
+    <section id="viewAnalyze" class="space-y-6">
+
+      <!-- Card de Entrada (Upload XML/PDF ou Chave 44 dígitos) -->
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60">
+          <div class="inline-flex items-center p-1 rounded-xl bg-slate-200/70">
+            <button
+              id="modeBtnFile"
+              type="button"
+              onclick="switchInputMode('file')"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-slate-900 shadow-xs"
+            >
+              Enviar XML / PDF
+            </button>
+            <button
+              id="modeBtnKey"
+              type="button"
+              onclick="switchInputMode('key')"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900"
+            >
+              Consultar por Chave (44 dígitos)
+            </button>
+          </div>
+          <div class="text-[11px] text-slate-500 font-medium">
+            Aceita múltiplos arquivos: XML (NF-e, NFC-e, CT-e, NFS-e, Eventos de Cancelamento) e PDF fiscal
+          </div>
+        </div>
+
+        <!-- Painel de Upload de Arquivo -->
+        <div id="inputFilePanel" class="p-5">
+          <div
+            id="dropZone"
+            class="border-2 border-dashed border-slate-300 hover:border-blue-400 rounded-2xl p-6 sm:p-8 text-center cursor-pointer transition-all bg-slate-50/40 hover:bg-blue-50/30"
+          >
+            <input
+              id="fileInput"
+              type="file"
+              multiple
+              accept=".xml,.pdf,text/xml,application/xml,application/pdf"
+              class="hidden"
+            />
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3 border border-blue-100">
+              <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+            </div>
+            <p class="text-sm font-bold text-slate-800">
+              Arraste e solte seus arquivos XML ou PDF aqui, ou <span class="text-blue-600 underline">clique para selecionar</span>
+            </p>
+            <p class="mt-1 text-xs text-slate-500">
+              O sistema reconhece automaticamente CNPJs, Saídas vs. Entradas, impostos (R$ e %) e eventos de cancelamento — 100% no seu navegador.
+            </p>
+          </div>
+
+          <div id="fileLoadingBar" class="hidden mt-3 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold flex items-center gap-2">
+            <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+            </svg>
+            <span id="fileLoadingText">Processando arquivos fiscais...</span>
+          </div>
+        </div>
+
+        <!-- Painel de Consulta por Chave de 44 dígitos -->
+        <div id="inputKeyPanel" class="hidden p-5 space-y-3">
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <div class="flex-1">
+              <input
+                id="chaveInput"
+                type="text"
+                inputmode="numeric"
+                maxlength="60"
+                placeholder="Cole ou digite a Chave de Acesso de 44 dígitos (NF-e, NFC-e ou CT-e)"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none font-mono text-sm text-slate-800"
+              />
+            </div>
+            <button
+              id="btnConsultarChave"
+              type="button"
+              onclick="consultarPorChave()"
+              class="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-all shadow-xs shrink-0"
+            >
+              Consultar Nota
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="chaveValidationHint" class="text-slate-500 font-medium">
+              0 / 44 dígitos — Validação oficial Módulo 11 SEFAZ ativa.
+            </span>
+            <span class="text-slate-400">
+              Com API SEFAZ conectada, baixa XML completo, impostos, status de cancelamento e DANFE.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Barra de Notas Carregadas -->
+      <div id="docStrip" class="hidden flex flex-wrap items-center justify-between gap-2">
+        <div id="docPills" class="flex flex-wrap items-center gap-2"></div>
+        <button
+          type="button"
+          onclick="clearAllDocuments()"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-500 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 transition-all"
+        >
+          Limpar tudo
+        </button>
+      </div>
+
+      <!-- Painel Principal da Nota Selecionada -->
+      <div id="analysisPanel"></div>
+    </section>
+
+    <!-- ABA 2: CONSOLIDADO -->
+    <section id="viewConsolidated" class="hidden">
+      <div id="consolidatedPanel"></div>
+    </section>
+  </main>
+
+  <!-- Rodapé -->
+  <footer class="border-t border-slate-200 bg-white/80 py-4 mt-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <span><strong>Raio-X Fiscal</strong> — Processamento local seguro no navegador. Nenhum XML ou PDF é armazenado em servidores externos.</span>
+      <span>Pronto para NF-e, NFC-e, CT-e, NFS-e, Cancelamentos e IBS/CBS 2026</span>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: CONFIGURAÇÃO API SEFAZ                                         -->
+  <!-- ===================================================================== -->
+  <div id="sefazModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden animate-fade-in">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">Integração API SEFAZ (Proxy Seguro)</h2>
+          <p class="text-xs text-slate-500">Conecte seu Cloudflare Worker (Focus NFe / Nuvem Fiscal) para baixar XML e DANFE pela chave.</p>
+        </div>
+        <button type="button" onclick="closeSefazModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4">
+        <div>
+          <label for="sefazEndpointInput" class="block text-xs font-bold text-slate-700 mb-1">URL do Endpoint HTTPS (use <code>{chave}</code>)</label>
+          <input
+            id="sefazEndpointInput"
+            type="url"
+            placeholder="https://raiox-sefaz-proxy.seu-usuario.workers.dev/notas/{chave}"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-xs font-mono"
+          />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="sefazHeaderInput" class="block text-xs font-bold text-slate-700 mb-1">Cabeçalho</label>
+            <input
+              id="sefazHeaderInput"
+              type="text"
+              value="Authorization"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-xs font-mono"
+            />
+          </div>
+          <div class="sm:col-span-2">
+            <label for="sefazTokenInput" class="block text-xs font-bold text-slate-700 mb-1">Token de Acesso (salvo apenas na sessão)</label>
+            <input
+              id="sefazTokenInput"
+              type="password"
+              placeholder="Bearer seu-token-aqui"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
+          <strong>Segurança:</strong> o token nunca é gravado no código-fonte nem no <code>localStorage</code>. Ele fica isolado no <code>sessionStorage</code> e é apagado ao fechar a aba.
+        </div>
+
+        <div id="sefazTestResult" class="hidden p-3 rounded-xl text-xs font-semibold"></div>
+      </div>
+
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="testSefazConnection()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700">
+            Testar Conexão
+          </button>
+          <button type="button" onclick="disconnectSefaz()" class="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50">
+            Desconectar
+          </button>
+        </div>
+        <button type="button" onclick="saveSefazConfig()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs">
+          Salvar Configuração
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: VISUALIZADOR / GERADOR DE PDF (DANFE)                          -->
+  <!-- ===================================================================== -->
+  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-fade-in">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
+        <div class="min-w-0">
+          <h3 id="pdfModalTitle" class="text-sm font-extrabold text-slate-900 truncate">Documento Fiscal (PDF / DANFE)</h3>
+          <p id="pdfModalSubtitle" class="text-[11px] text-slate-500 truncate"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnPrintDanfe" type="button" onclick="window.print()" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+            Imprimir / Salvar PDF
+          </button>
+          <a id="btnDownloadNativePdf" href="#" download="documento_fiscal.pdf" class="hidden px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+            Baixar PDF
+          </a>
+          <button type="button" onclick="closePdfModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-200/70">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="pdfModalBody" class="flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-6"></div>
+    </div>
+  </div>
+
+  <!-- Container de Toasts -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <script>
+    'use strict';
+
+    // Configura worker do PDF.js quando disponível
+    if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    // =========================================================================
+    // 1. ESTADO GLOBAL E METADADOS TRIBUTÁRIOS
+    // =========================================================================
+    const state = {
+      mainView: 'analyze',        // 'analyze' | 'consolidated'
+      inputMode: 'file',          // 'file' | 'key'
+      activeTaxFilter: 'TODOS',   // 'TODOS' | 'EMBUTIDO' | 'POR_FORA' | 'RETIDO' | 'REFORMA'
+      historyFilter: 'TODOS',     // 'TODOS' | 'SAIDA' | 'ENTRADA' | 'CANCELADA'
+      perspectiveCnpj: '',        // CNPJ travado pelo usuário em 1 clique (vazio = 100% automático)
+      expandedTaxes: {},
+      showItemsTable: false,
+      cancelledKeys: {},          // { [chave44]: { status, cStat, protocolo, dataEvento, motivo, fonte } }
+      documents: [],
+      selectedDocId: null,
+      sefazConfig: {
+        endpointUrl: '',
+        headerName: 'Authorization',
+        token: ''
+      }
+    };
+
+    const UF_CODE_MAP = {
+      '11': 'RO', '12': 'AC', '13': 'AM', '14': 'RR', '15': 'PA', '16': 'AP', '17': 'TO',
+      '21': 'MA', '22': 'PI', '23': 'CE', '24': 'RN', '25': 'PB', '26': 'PE', '27': 'AL',
+      '28': 'SE', '29': 'BA', '31': 'MG', '32': 'ES', '33': 'RJ', '35': 'SP', '41': 'PR',
+      '42': 'SC', '43': 'RS', '50': 'MS', '51': 'MT', '52': 'GO', '53': 'DF'
+    };
+
+    const TAX_CATALOG = {
+      ICMS: {
+        sigla: 'ICMS',
+        nome: 'ICMS (Circulação de Mercadorias e Transporte)',
+        categoria: 'EMBUTIDO',
+        esfera: 'Estadual',
+        explicacao: 'Imposto estadual calculado por dentro (já embutido no preço dos produtos ou do frete). Em empresas do Lucro Real/Presumido, gera débito na venda e pode gerar crédito na compra.'
+      },
+      ICMS_ST: {
+        sigla: 'ICMS-ST',
+        nome: 'ICMS Substituição Tributária',
+        categoria: 'POR_FORA',
+        esfera: 'Estadual',
+        explicacao: 'Imposto recolhido antecipadamente sobre toda a cadeia comercial. É somado por fora no valor total da nota fiscal.'
+      },
+      FCP: {
+        sigla: 'FCP',
+        nome: 'Fundo de Combate à Pobreza',
+        categoria: 'EMBUTIDO',
+        esfera: 'Estadual',
+        explicacao: 'Adicional estadual sobre o ICMS (geralmente 1% a 2%) destinado a fundos estaduais de combate à pobreza.'
+      },
+      FCP_ST: {
+        sigla: 'FCP-ST',
+        nome: 'FCP Substituição Tributária',
+        categoria: 'POR_FORA',
+        esfera: 'Estadual',
+        explicacao: 'Adicional de Fundo de Combate à Pobreza incidente sobre o ICMS-ST, somado por fora na nota.'
+      },
+      DIFAL: {
+        sigla: 'DIFAL',
+        nome: 'Diferencial de Alíquota Interestadual (ICMS)',
+        categoria: 'EMBUTIDO',
+        esfera: 'Estadual',
+        explicacao: 'Diferença entre a alíquota interna do estado de destino e a alíquota interestadual em vendas para consumidor final fora do estado.'
+      },
+      IPI: {
+        sigla: 'IPI',
+        nome: 'IPI (Imposto sobre Produtos Industrializados)',
+        categoria: 'POR_FORA',
+        esfera: 'Federal',
+        explicacao: 'Imposto federal cobrado na saída de produtos industrializados ou importados. É somado por fora no valor total da nota.'
+      },
+      II: {
+        sigla: 'II',
+        nome: 'Imposto de Importação',
+        categoria: 'POR_FORA',
+        esfera: 'Federal',
+        explicacao: 'Tributo federal cobrado sobre mercadorias estrangeiras na entrada no território nacional.'
+      },
+      PIS: {
+        sigla: 'PIS',
+        nome: 'PIS (Programa de Integração Social)',
+        categoria: 'EMBUTIDO',
+        esfera: 'Federal',
+        explicacao: 'Contribuição federal sobre o faturamento, calculada por dentro do preço (0,65% cumulativo ou 1,65% não-cumulativo).'
+      },
+      COFINS: {
+        sigla: 'COFINS',
+        nome: 'COFINS (Financiamento da Seguridade Social)',
+        categoria: 'EMBUTIDO',
+        esfera: 'Federal',
+        explicacao: 'Contribuição federal sobre a receita bruta, embutida no preço (3,00% cumulativo ou 7,60% não-cumulativo).'
+      },
+      ISS: {
+        sigla: 'ISS',
+        nome: 'ISS (Imposto Sobre Serviços)',
+        categoria: 'EMBUTIDO',
+        esfera: 'Municipal',
+        explicacao: 'Imposto municipal sobre prestação de serviços (geralmente entre 2% e 5%), embutido no valor do serviço quando não retido.'
+      },
+      ISS_RET: {
+        sigla: 'ISS Retido',
+        nome: 'ISS Retido na Fonte',
+        categoria: 'RETIDO',
+        esfera: 'Municipal',
+        explicacao: 'ISS descontado diretamente do valor líquido a receber; o tomador recolhe a guia diretamente à prefeitura.'
+      },
+      IRRF: {
+        sigla: 'IRRF',
+        nome: 'Imposto de Renda Retido na Fonte',
+        categoria: 'RETIDO',
+        esfera: 'Federal',
+        explicacao: 'Antecipação de Imposto de Renda descontada na fonte pelo tomador do serviço, reduzindo o valor líquido em caixa.'
+      },
+      CSLL_RET: {
+        sigla: 'CSLL Ret.',
+        nome: 'CSLL Retida na Fonte (CSRF)',
+        categoria: 'RETIDO',
+        esfera: 'Federal',
+        explicacao: 'Contribuição Social sobre o Lucro Líquido retida na fonte (geralmente 1%) pelo tomador.'
+      },
+      PIS_RET: {
+        sigla: 'PIS Ret.',
+        nome: 'PIS Retido na Fonte (CSRF)',
+        categoria: 'RETIDO',
+        esfera: 'Federal',
+        explicacao: 'Retenção na fonte de PIS (0,65%) descontada do valor líquido da nota.'
+      },
+      COFINS_RET: {
+        sigla: 'COFINS Ret.',
+        nome: 'COFINS Retida na Fonte (CSRF)',
+        categoria: 'RETIDO',
+        esfera: 'Federal',
+        explicacao: 'Retenção na fonte de COFINS (3,00%) descontada do valor líquido da nota.'
+      },
+      INSS_RET: {
+        sigla: 'INSS Ret.',
+        nome: 'INSS Retido na Fonte (Previdência)',
+        categoria: 'RETIDO',
+        esfera: 'Federal',
+        explicacao: 'Retenção previdenciária (normalmente 11% ou 3,5%) descontada na fonte em serviços com cessão de mão de obra ou empreitada.'
+      },
+      IBS: {
+        sigla: 'IBS (2026)',
+        nome: 'IBS — Imposto sobre Bens e Serviços (Reforma Tributária)',
+        categoria: 'REFORMA',
+        esfera: 'Estadual/Municipal',
+        explicacao: 'Novo imposto da Reforma Tributária (EC 132/2023) que substitui gradualmente ICMS e ISS. Em 2026 inicia com alíquota-teste de 0,10%.'
+      },
+      CBS: {
+        sigla: 'CBS (2026)',
+        nome: 'CBS — Contribuição sobre Bens e Serviços (Reforma Tributária)',
+        categoria: 'REFORMA',
+        esfera: 'Federal',
+        explicacao: 'Nova contribuição federal da Reforma Tributária que substitui PIS e COFINS. Em 2026 inicia com alíquota-teste de 0,90%.'
+      },
+      IS: {
+        sigla: 'IS (Seletivo)',
+        nome: 'Imposto Seletivo (Reforma Tributária)',
+        categoria: 'REFORMA',
+        esfera: 'Federal',
+        explicacao: 'Imposto federal sobre bens e serviços prejudiciais à saúde ou ao meio ambiente previsto na Reforma Tributária.'
+      }
+    };
+
+    const CATEGORY_META = {
+      EMBUTIDO: {
+        label: 'Embutido no preço',
+        pillClass: 'bg-blue-50 text-blue-700 border-blue-200',
+        barClass: 'bg-blue-600'
+      },
+      POR_FORA: {
+        label: 'Somado por fora',
+        pillClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        barClass: 'bg-amber-500'
+      },
+      RETIDO: {
+        label: 'Retido na fonte',
+        pillClass: 'bg-rose-50 text-rose-700 border-rose-200',
+        barClass: 'bg-rose-500'
+      },
+      REFORMA: {
+        label: 'Reforma 2026',
+        pillClass: 'bg-purple-50 text-purple-700 border-purple-200',
+        barClass: 'bg-purple-600'
+      }
+    };
+
+    // =========================================================================
+    // 2. UTILITÁRIOS DE FORMATAÇÃO, SEGURANÇA E VALIDAÇÃO SEFAZ
+    // =========================================================================
+    function onlyDigits(val) {
+      return String(val || '').replace(/\D/g, '');
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function normalizeSearchText(str) {
+      return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+    }
+
+    function fmtBRL(value) {
+      const n = Number(value) || 0;
+      return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    }
+
+    function fmtPct(value) {
+      const n = Number(value) || 0;
+      return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
+    }
+
+    function fmtDate(raw) {
+      if (!raw) return 'Não informada';
+      const s = String(raw).trim();
+      const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (isoMatch) return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+      const brMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (brMatch) return `${brMatch[1]}/${brMatch[2]}/${brMatch[3]}`;
+      return s;
+    }
+
+    function formatCnpjCpf(raw) {
+      const d = onlyDigits(raw);
+      if (d.length === 14) {
+        return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+      }
+      if (d.length === 11) {
+        return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+      }
+      return raw ? String(raw) : 'Não informado';
+    }
+
+    function fmtChave(chave) {
+      const d = onlyDigits(chave);
+      if (d.length !== 44) return chave || '';
+      return d.replace(/(\d{4})(?=\d)/g, '$1 ');
+    }
+
+    function isValidCnpj(cnpj) {
+      const d = onlyDigits(cnpj);
+      if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false;
+      const calc = (base, weights) => {
+        let sum = 0;
+        for (let i = 0; i < weights.length; i++) sum += parseInt(base[i], 10) * weights[i];
+        const r = sum % 11;
+        return r < 2 ? 0 : 11 - r;
+      };
+      const d1 = calc(d, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+      const d2 = calc(d, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+      return d1 === parseInt(d[12], 10) && d2 === parseInt(d[13], 10);
+    }
+
+    function isValidCpf(cpf) {
+      const d = onlyDigits(cpf);
+      if (d.length !== 11 || /^(\d)\1+$/.test(d)) return false;
+      let sum = 0;
+      for (let i = 0; i < 9; i++) sum += parseInt(d[i], 10) * (10 - i);
+      let r = (sum * 10) % 11;
+      if (r === 10) r = 0;
+      if (r !== parseInt(d[9], 10)) return false;
+      sum = 0;
+      for (let i = 0; i < 10; i++) sum += parseInt(d[i], 10) * (11 - i);
+      r = (sum * 10) % 11;
+      if (r === 10) r = 0;
+      return r === parseInt(d[10], 10);
+    }
+
+    function isValidChaveMod11(chave44) {
+      const d = onlyDigits(chave44);
+      if (d.length !== 44) return false;
+      let peso = 2;
+      let soma = 0;
+      for (let i = 42; i >= 0; i--) {
+        soma += parseInt(d.charAt(i), 10) * peso;
+        peso = peso === 9 ? 2 : peso + 1;
+      }
+      const resto = soma % 11;
+      const dv = resto === 0 || resto === 1 ? 0 : 11 - resto;
+      return dv === parseInt(d.charAt(43), 10);
+    }
+
+    function decodeChave44(rawChave) {
+      const d = onlyDigits(rawChave);
+      if (d.length !== 44) {
+        return { valid: false, reason: `A chave precisa ter exatamente 44 dígitos (atual: ${d.length}).` };
+      }
+      if (!isValidChaveMod11(d)) {
+        return { valid: false, reason: 'Dígito verificador inválido pelo cálculo oficial Módulo 11 da SEFAZ.' };
+      }
+      const cUF = d.slice(0, 2);
+      const yy = d.slice(2, 4);
+      const mm = d.slice(4, 6);
+      const cnpjEmit = d.slice(6, 20);
+      const modelo = d.slice(20, 22);
+      const serie = String(parseInt(d.slice(22, 25), 10) || 0);
+      const numero = String(parseInt(d.slice(25, 34), 10) || 0);
+      const tpEmis = d.slice(34, 35);
+
+      const tipoMap = { '55': 'NFE', '65': 'NFCE', '57': 'CTE', '67': 'CTE' };
+      const labelMap = {
+        '55': 'NF-e (Nota Fiscal Eletrônica - Produtos)',
+        '65': 'NFC-e (Nota Fiscal de Consumidor)',
+        '57': 'CT-e (Conhecimento de Transporte)',
+        '67': 'CT-e OS (Transporte Outros Serviços)'
+      };
+
+      return {
+        valid: true,
+        chave: d,
+        cUF,
+        uf: UF_CODE_MAP[cUF] || '',
+        ano: `20${yy}`,
+        mes: mm,
+        dataEmissao: `20${yy}-${mm}-01`,
+        cnpjEmit,
+        modelo,
+        tipo: tipoMap[modelo] || 'NFE',
+        modeloLabel: labelMap[modelo] || `Documento Fiscal Modelo ${modelo}`,
+        serie,
+        numero,
+        tpEmis
+      };
+    }
+
+    function isSafePdfUrl(url) {
+      if (!url || typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      return (
+        trimmed.startsWith('blob:') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:application/pdf;base64,')
+      );
+    }
+
+    function base64PdfToBlobUrl(b64) {
+      if (!b64) return null;
+      const clean = String(b64).replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+      const binary = atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      return URL.createObjectURL(blob);
+    }
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          throw new Error('Tempo limite excedido ao aguardar resposta do servidor (15s).');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function parsePtBrNumber(raw) {
+      if (typeof raw === 'number') return isFinite(raw) ? raw : 0;
+      if (!raw) return 0;
+      let s = String(raw).trim().replace(/[R$\s%]/g, '');
+      if (!s) return 0;
+      if (s.includes(',') && s.includes('.')) {
+        if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+          s = s.replace(/\./g, '').replace(',', '.');
+        } else {
+          s = s.replace(/,/g, '');
+        }
+      } else if (s.includes(',')) {
+        s = s.replace(',', '.');
+      }
+      const n = parseFloat(s);
+      return isFinite(n) ? n : 0;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+      const colors = {
+        success: 'bg-emerald-900 text-white border-emerald-700',
+        warning: 'bg-amber-900 text-amber-50 border-amber-700',
+        error: 'bg-rose-900 text-white border-rose-700',
+        info: 'bg-slate-900 text-white border-slate-700'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs font-semibold animate-fade-in ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 4200);
+    }
+
+    // =========================================================================
+    // 3. RECONHECIMENTO AUTOMÁTICO DE CNPJ, DIREÇÃO E STATUS FISCAL
+    // =========================================================================
+    function isDocInactive(doc) {
+      if (!doc || !doc.situacaoFiscal) return false;
+      return (
+        doc.situacaoFiscal === 'CANCELADA' ||
+        doc.situacaoFiscal === 'DENEGADA' ||
+        doc.situacaoFiscal === 'INUTILIZADA'
+      );
+    }
+
+    function getFiscalStatusMeta(doc) {
+      if (!doc || !isDocInactive(doc)) return null;
+      if (doc.situacaoFiscal === 'DENEGADA') {
+        return {
+          status: 'DENEGADA',
+          pillLabel: 'USO DENEGADO',
+          pillClass: 'bg-amber-100 text-amber-900 border-amber-300',
+          bannerClass: 'bg-amber-50 border-amber-200 text-amber-950',
+          title: 'Uso Denegado pela SEFAZ',
+          note: 'Esta nota teve o uso denegado por irregularidade fiscal e não possui validade comercial. Seus valores e impostos foram excluídos dos totais do Consolidado.'
+        };
+      }
+      if (doc.situacaoFiscal === 'INUTILIZADA') {
+        return {
+          status: 'INUTILIZADA',
+          pillLabel: 'INUTILIZADA',
+          pillClass: 'bg-slate-200 text-slate-800 border-slate-300',
+          bannerClass: 'bg-slate-100 border-slate-300 text-slate-900',
+          title: 'Numeração Inutilizada na SEFAZ',
+          note: 'Esta numeração foi inutilizada junto à SEFAZ e foi desconsiderada dos totais do Consolidado.'
+        };
+      }
+      return {
+        status: 'CANCELADA',
+        pillLabel: 'CANCELADA',
+        pillClass: 'bg-rose-100 text-rose-900 border-rose-300',
+        bannerClass: 'bg-rose-50 border-rose-200 text-rose-950',
+        title: 'Nota Fiscal Cancelada',
+        note: 'Os valores e tributos abaixo são exibidos apenas para conferência/auditoria e foram automaticamente excluídos dos totais do Consolidado.'
+      };
+    }
+
+    function detectRecurringCompanyCnpj() {
+      const docs = state.documents.filter((d) => d.origemLeitura !== 'EVENTO_CANCELAMENTO');
+      if (docs.length < 2) return '';
+      const freq = {};
+      for (const doc of docs) {
+        const seenInDoc = new Set();
+        const eDoc = onlyDigits(doc.emitente && doc.emitente.doc);
+        const dDoc = onlyDigits(doc.destinatario && doc.destinatario.doc);
+        if (eDoc.length === 14) seenInDoc.add(eDoc);
+        if (dDoc.length === 14) seenInDoc.add(dDoc);
+        seenInDoc.forEach((c) => {
+          freq[c] = (freq[c] || 0) + 1;
+        });
+      }
+      let bestCnpj = '';
+      let bestCount = 1;
+      Object.entries(freq).forEach(([cnpj, count]) => {
+        if (count > bestCount) {
+          bestCount = count;
+          bestCnpj = cnpj;
+        }
+      });
+      return bestCnpj;
+    }
+
+    function getActiveReferenceCnpj() {
+      if (state.perspectiveCnpj) return state.perspectiveCnpj;
+      return detectRecurringCompanyCnpj();
+    }
+
+    function updateAutoCnpjBadge() {
+      const badge = document.getElementById('autoCnpjBadge');
+      const text = document.getElementById('autoCnpjText');
+      const resetBtn = document.getElementById('btnResetPerspective');
+      if (!badge || !text) return;
+
+      const refCnpj = getActiveReferenceCnpj();
+      if (refCnpj) {
+        text.textContent = formatCnpjCpf(refCnpj);
+        badge.classList.remove('hidden');
+        badge.classList.add('md:flex');
+        if (resetBtn) {
+          resetBtn.classList.toggle('hidden', !state.perspectiveCnpj);
+        }
+      } else {
+        badge.classList.add('hidden');
+        badge.classList.remove('md:flex');
+      }
+    }
+
+    function setPerspectiveCnpj(cnpj) {
+      const digits = onlyDigits(cnpj);
+      if (digits.length !== 14 && digits.length !== 11) return;
+      state.perspectiveCnpj = digits;
+      updateAutoCnpjBadge();
+      renderDocStrip();
+      renderAnalysisPanel();
+      renderConsolidatedPanel();
+      showToast(`Visão ajustada para o CNPJ/CPF ${formatCnpjCpf(digits)}.`, 'info');
+    }
+
+    function resetPerspectiveCnpj() {
+      state.perspectiveCnpj = '';
+      updateAutoCnpjBadge();
+      renderDocStrip();
+      renderAnalysisPanel();
+      renderConsolidatedPanel();
+      showToast('Reconhecimento automático de CNPJ restaurado.', 'info');
+    }
+
+    function classifyDirection(doc) {
+      const refCnpj = getActiveReferenceCnpj();
+      const emitDoc = onlyDigits(doc.emitente && doc.emitente.doc);
+      const destDoc = onlyDigits(doc.destinatario && doc.destinatario.doc);
+      const cfops = Array.isArray(doc.cfops) ? doc.cfops : [];
+
+      if (doc.origemLeitura === 'EVENTO_CANCELAMENTO') {
+        return {
+          direcao: 'SAIDA',
+          badgeText: 'EVENTO DE CANCELAMENTO',
+          badgeClass: 'bg-rose-100 text-rose-900 border-rose-300',
+          accentText: 'text-rose-700',
+          motivoDeteccao: 'Evento XML SEFAZ (tpEvento 110111/110112)',
+          resumoPapel: `Cancelamento homologado para a chave de 44 dígitos (Emitente ${formatCnpjCpf(emitDoc)}). Se você enviar o XML da nota original, ela será vinculada e marcada como CANCELADA automaticamente.`,
+          verboImposto: 'Sem impacto fiscal (cancelada)'
+        };
+      }
+
+      const hasEntryCfop = cfops.some((c) => /^[123]/.test(c));
+      const hasExitCfop = cfops.some((c) => /^[567]/.test(c));
+      const isDevolucao =
+        doc.finNFe === '4' ||
+        cfops.some((c) => /^[1256](20[12]|41[01]|553|556|66[012])/.test(c));
+
+      if (refCnpj) {
+        if (emitDoc && emitDoc === refCnpj) {
+          if (doc.tpNF === '0' || (hasEntryCfop && !hasExitCfop)) {
+            return {
+              direcao: 'ENTRADA',
+              badgeText: isDevolucao ? 'ENTRADA (DEVOLUÇÃO PRÓPRIA)' : 'ENTRADA (EMISSÃO PRÓPRIA)',
+              badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+              accentText: 'text-emerald-700',
+              motivoDeteccao: `CNPJ ${formatCnpjCpf(refCnpj)} + tpNF=0/CFOP de entrada`,
+              resumoPapel: `Nota de entrada emitida pelo próprio CNPJ ${formatCnpjCpf(refCnpj)} (ex.: devolução ou importação).`,
+              verboImposto: 'Tributos da entrada própria'
+            };
+          }
+          return {
+            direcao: 'SAIDA',
+            badgeText: isDevolucao ? 'SAÍDA (DEVOLUÇÃO)' : 'SAÍDA (EMITIDA)',
+            badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+            accentText: 'text-blue-700',
+            motivoDeteccao: `CNPJ ${formatCnpjCpf(refCnpj)} reconhecido como Emitente`,
+            resumoPapel: `Operação de SAÍDA emitida por ${doc.emitente.nome} (${formatCnpjCpf(emitDoc)}).`,
+            verboImposto: 'Impostos sobre a venda/serviço'
+          };
+        }
+
+        if (destDoc && destDoc === refCnpj) {
+          return {
+            direcao: 'ENTRADA',
+            badgeText: isDevolucao ? 'ENTRADA (DEVOLUÇÃO)' : 'ENTRADA (RECEBIDA)',
+            badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+            accentText: 'text-emerald-700',
+            motivoDeteccao: `CNPJ ${formatCnpjCpf(refCnpj)} reconhecido como Destinatário`,
+            resumoPapel: `Operação de ENTRADA recebida por ${doc.destinatario.nome} (${formatCnpjCpf(destDoc)}) de ${doc.emitente.nome}.`,
+            verboImposto: 'Impostos incidentes na aquisição'
+          };
+        }
+      }
+
+      if (doc.origemOperacaoApi === 'EMITIDA_SAIDA') {
+        return {
+          direcao: 'SAIDA',
+          badgeText: isDevolucao ? 'SAÍDA (DEVOLUÇÃO)' : 'SAÍDA (API SEFAZ)',
+          badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+          accentText: 'text-blue-700',
+          motivoDeteccao: 'Rota de notas emitidas da API SEFAZ',
+          resumoPapel: `Nota de SAÍDA localizada na rota de notas emitidas da API SEFAZ (${doc.emitente.nome}).`,
+          verboImposto: 'Impostos sobre a venda/serviço'
+        };
+      }
+      if (doc.origemOperacaoApi === 'RECEBIDA_ENTRADA') {
+        return {
+          direcao: 'ENTRADA',
+          badgeText: isDevolucao ? 'ENTRADA (DEVOLUÇÃO)' : 'ENTRADA (DF-e SEFAZ)',
+          badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+          accentText: 'text-emerald-700',
+          motivoDeteccao: 'Distribuição DF-e (Notas Recebidas)',
+          resumoPapel: `Nota de ENTRADA localizada na Distribuição DF-e da SEFAZ (recebida de ${doc.emitente.nome}).`,
+          verboImposto: 'Impostos incidentes na aquisição'
+        };
+      }
+
+      if (doc.tpNF === '0' || (hasEntryCfop && !hasExitCfop)) {
+        return {
+          direcao: 'ENTRADA',
+          badgeText: isDevolucao ? 'ENTRADA (DEVOLUÇÃO)' : 'ENTRADA',
+          badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+          accentText: 'text-emerald-700',
+          motivoDeteccao: doc.tpNF === '0' ? 'Tag fiscal tpNF=0 (Entrada)' : `CFOP de entrada (${cfops[0]})`,
+          resumoPapel: `Documento classificado como ENTRADA pela estrutura fiscal da nota. Clique em "Ver como SAÍDA" abaixo se desejar inverter a perspectiva.`,
+          verboImposto: 'Impostos incidentes na aquisição'
+        };
+      }
+
+      return {
+        direcao: 'SAIDA',
+        badgeText: isDevolucao ? 'SAÍDA (DEVOLUÇÃO)' : 'SAÍDA',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+        accentText: 'text-blue-700',
+        motivoDeteccao: doc.tpNF === '1'
+          ? 'Tag fiscal tpNF=1 (Saída)'
+          : hasExitCfop
+          ? `CFOP de saída (${cfops[0]})`
+          : 'Emissão padrão do documento fiscal',
+        resumoPapel: `Emitida por ${doc.emitente.nome}${destDoc ? ` para ${doc.destinatario.nome}` : ''}. Se esta nota for uma compra sua, clique em "Ver como ENTRADA" no card do destinatário.`,
+        verboImposto: 'Impostos destacados na nota'
+      };
+    }
+
+    // =========================================================================
+    // 4. CONSTRUTOR DE IMPOSTOS E TOTAIS
+    // =========================================================================
+    function buildTaxEntry(key, valor, base = 0, aliquota = null) {
+      const v = Number(valor) || 0;
+      if (v <= 0) return null;
+      const meta = TAX_CATALOG[key] || {
+        sigla: key,
+        nome: key,
+        categoria: 'EMBUTIDO',
+        esfera: 'Fiscal',
+        explicacao: 'Tributo destacado no documento fiscal.'
+      };
+      return {
+        key,
+        sigla: meta.sigla,
+        nome: meta.nome,
+        categoria: meta.categoria,
+        esfera: meta.esfera,
+        explicacao: meta.explicacao,
+        valor: v,
+        base: Number(base) || 0,
+        aliquota: aliquota !== null && isFinite(aliquota) && aliquota > 0 ? Number(aliquota) : null
+      };
+    }
+
+    function finalizeTaxSummary(doc) {
+      const impostos = (doc.impostos || []).filter((t) => t && t.valor > 0);
+      let totalEmbutido = 0;
+      let totalPorFora = 0;
+      let totalRetido = 0;
+      let totalReforma = 0;
+
+      impostos.forEach((t) => {
+        if (t.categoria === 'EMBUTIDO') totalEmbutido += t.valor;
+        else if (t.categoria === 'POR_FORA') totalPorFora += t.valor;
+        else if (t.categoria === 'RETIDO') totalRetido += t.valor;
+        else if (t.categoria === 'REFORMA') totalReforma += t.valor;
+      });
+
+      // Garante valor bruto consistente para cálculo de porcentagens
+      if (!(doc.valorBruto > 0)) {
+        if (doc.valorProdutos > 0) {
+          doc.valorBruto = doc.valorProdutos + totalPorFora;
+        } else if (doc.valorLiquido > 0) {
+          doc.valorBruto = doc.valorLiquido + totalRetido;
+        } else {
+          const maxBase = impostos.reduce((acc, t) => Math.max(acc, Number(t.base) || 0), 0);
+          if (maxBase > 0) doc.valorBruto = maxBase;
+        }
+      }
+
+      impostos.forEach((t) => {
+        t.pctSobreNota = doc.valorBruto > 0 ? (t.valor / doc.valorBruto) * 100 : 0;
+        if (!t.aliquota && t.base > 0) {
+          t.aliquota = (t.valor / t.base) * 100;
+        }
+      });
+
+      impostos.sort((a, b) => b.valor - a.valor);
+
+      const totalImpostos = totalEmbutido + totalPorFora + totalRetido + totalReforma;
+      const valorLiquido =
+        doc.valorLiquido && doc.valorLiquido > 0
+          ? doc.valorLiquido
+          : Math.max(0, doc.valorBruto - totalRetido);
+
+      doc.impostos = impostos;
+      doc.totalEmbutido = totalEmbutido;
+      doc.totalPorFora = totalPorFora;
+      doc.totalRetido = totalRetido;
+      doc.totalReforma = totalReforma;
+      doc.totalImpostos = totalImpostos;
+      doc.valorLiquido = valorLiquido;
+      doc.cargaEfetiva = doc.valorBruto > 0 ? (totalImpostos / doc.valorBruto) * 100 : 0;
+      return doc;
+    }
+
+    // =========================================================================
+    // 5. MOTOR XML COMPLETO (NF-e, NFC-e, CT-e, NFS-e, IBS/CBS E CANCELAMENTOS)
+    // =========================================================================
+    function getFirstEl(root, tagNames) {
+      if (!root) return null;
+      const names = Array.isArray(tagNames) ? tagNames : [tagNames];
+      for (const name of names) {
+        const direct = root.getElementsByTagName(name);
+        if (direct && direct.length > 0) return direct[0];
+        const ns = root.getElementsByTagNameNS('*', name);
+        if (ns && ns.length > 0) return ns[0];
+      }
+      return null;
+    }
+
+    function getAllEls(root, tagName) {
+      if (!root) return [];
+      const list = root.getElementsByTagName(tagName);
+      if (list && list.length > 0) return Array.from(list);
+      const ns = root.getElementsByTagNameNS('*', tagName);
+      return ns ? Array.from(ns) : [];
+    }
+
+    function getText(root, tagNames) {
+      const el = getFirstEl(root, tagNames);
+      return el && el.textContent ? el.textContent.trim() : '';
+    }
+
+    function getNum(root, tagNames) {
+      return parsePtBrNumber(getText(root, tagNames));
+    }
+
+    function applyCancelInfoToDoc(doc, info) {
+      if (!doc || !info) return;
+      doc.situacaoFiscal = info.status || 'CANCELADA';
+      doc.cStatCancelamento = info.cStat || doc.cStatCancelamento || '';
+      doc.protocoloCancelamento = info.protocolo || doc.protocoloCancelamento || '';
+      doc.dataCancelamento = info.dataEvento || doc.dataCancelamento || '';
+      doc.motivoCancelamento = info.motivo || doc.motivoCancelamento || '';
+      doc.fonteCancelamento = info.fonte || doc.fonteCancelamento || 'Evento XML SEFAZ';
+    }
+
+    function extractXmlCancelStatus(xmlDoc) {
+      // 1) Protocolo embutido NF-e / CT-e
+      const prot = getFirstEl(xmlDoc, ['infProt']);
+      if (prot) {
+        const cStat = getText(prot, ['cStat']);
+        const xMotivo = getText(prot, ['xMotivo']);
+        const nProt = getText(prot, ['nProt']);
+        const dhRecbto = getText(prot, ['dhRecbto']);
+
+        if (['101', '151', '155'].includes(cStat)) {
+          return {
+            situacaoFiscal: 'CANCELADA',
+            cStatCancelamento: cStat,
+            motivoCancelamento: xMotivo || 'Cancelamento homologado no protocolo SEFAZ.',
+            dataCancelamento: dhRecbto,
+            protocoloCancelamento: nProt,
+            fonteCancelamento: 'Protocolo XML SEFAZ'
+          };
+        }
+        if (['110', '301', '302', '303'].includes(cStat)) {
+          return {
+            situacaoFiscal: 'DENEGADA',
+            cStatCancelamento: cStat,
+            motivoCancelamento: xMotivo || 'Uso denegado pela SEFAZ.',
+            dataCancelamento: dhRecbto,
+            protocoloCancelamento: nProt,
+            fonteCancelamento: 'Protocolo XML SEFAZ'
+          };
+        }
+        if (cStat === '102') {
+          return {
+            situacaoFiscal: 'INUTILIZADA',
+            cStatCancelamento: cStat,
+            motivoCancelamento: xMotivo || 'Numeração inutilizada na SEFAZ.',
+            dataCancelamento: dhRecbto,
+            protocoloCancelamento: nProt,
+            fonteCancelamento: 'Protocolo XML SEFAZ'
+          };
+        }
+      }
+
+      // 2) NFS-e cancelada (ABRASF / Padrão Nacional)
+      const nfseCancel = getFirstEl(xmlDoc, ['NfseCancelamento', 'ConfirmacaoCancelamento', 'CancelamentoNfse']);
+      const nfseStatus = getText(xmlDoc, ['Status', 'StatusNFe', 'Situacao']);
+      if (nfseCancel || nfseStatus === '2' || /cancelad/i.test(nfseStatus)) {
+        return {
+          situacaoFiscal: 'CANCELADA',
+          cStatCancelamento: nfseStatus || 'CANC',
+          motivoCancelamento: getText(xmlDoc, ['MotivoCancelamento', 'xJust', 'Mensagem']) || 'NFS-e marcada como cancelada no XML municipal.',
+          dataCancelamento: getText(xmlDoc, ['DataHoraCancelamento', 'DataCancelamento', 'dhCanc']),
+          protocoloCancelamento: getText(xmlDoc, ['CodigoCancelamento', 'Protocolo']),
+          fonteCancelamento: 'XML NFS-e Municipal'
+        };
+      }
+
+      return { situacaoFiscal: 'AUTORIZADA' };
+    }
+
+    function parseXmlDocument(xmlText, fileName, origem = 'XML', pdfUrl = null) {
+      if (!xmlText || !xmlText.trim()) {
+        throw new Error(`O arquivo "${fileName}" está vazio.`);
+      }
+      if (/<!DOCTYPE|<!ENTITY/i.test(xmlText)) {
+        throw new Error('Arquivo XML bloqueado por segurança (declaração DOCTYPE/ENTITY não permitida).');
+      }
+
+      const parser = new DOMParser();
+      const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+      if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
+        throw new Error(`XML inválido ou corrompido em "${fileName}".`);
+      }
+
+      // Verifica se é um XML de Evento de Cancelamento (procEventoNFe / procEventoCTe / evento)
+      const tpEvento = getText(xmlDoc, ['tpEvento']);
+      const hasNotaCompleta = Boolean(getFirstEl(xmlDoc, ['infNFe', 'infCte', 'InfNfse', 'infNFSe', 'CompNfse']));
+      if (!hasNotaCompleta && ['110111', '110112'].includes(tpEvento)) {
+        const chave = onlyDigits(getText(xmlDoc, ['chNFe', 'chCTe', 'chDF']));
+        if (chave.length !== 44) {
+          throw new Error(`Evento de cancelamento em "${fileName}" sem chave de 44 dígitos válida.`);
+        }
+        const cancelInfo = {
+          status: 'CANCELADA',
+          cStat: getText(xmlDoc, ['cStat']) || '135',
+          protocolo: getText(xmlDoc, ['nProt']),
+          dataEvento: getText(xmlDoc, ['dhRegEvento', 'dhEvento']),
+          motivo: getText(xmlDoc, ['xJust', 'xMotivo', 'descEvento']) || 'Cancelamento homologado pela SEFAZ.',
+          fonte: `Evento XML (${tpEvento})`
+        };
+        state.cancelledKeys[chave] = cancelInfo;
+        return {
+          __isCancellationEventOnly: true,
+          chaveAcesso: chave,
+          fileName,
+          cancelInfo
+        };
+      }
+
+      const cancelStatus = extractXmlCancelStatus(xmlDoc);
+      let doc = null;
+
+      if (getFirstEl(xmlDoc, ['infNFe'])) {
+        doc = parseNfeXml(xmlDoc, fileName, origem, pdfUrl);
+      } else if (getFirstEl(xmlDoc, ['infCte'])) {
+        doc = parseCteXml(xmlDoc, fileName, origem, pdfUrl);
+      } else if (getFirstEl(xmlDoc, ['InfNfse', 'infNFSe', 'CompNfse', 'NFSe', 'Nfse', 'NotaFiscal'])) {
+        doc = parseNfseXml(xmlDoc, fileName, origem, pdfUrl);
+      } else {
+        throw new Error(`Não foi possível identificar o padrão fiscal do XML "${fileName}" (suporta NF-e, NFC-e, CT-e, NFS-e e Eventos de Cancelamento).`);
+      }
+
+      Object.assign(doc, cancelStatus);
+      return finalizeTaxSummary(doc);
+    }
+
+    function parseNfeXml(xmlDoc, fileName, origem, pdfUrl) {
+      const infNFe = getFirstEl(xmlDoc, ['infNFe']);
+      const ide = getFirstEl(infNFe, ['ide']);
+      const emit = getFirstEl(infNFe, ['emit']);
+      const dest = getFirstEl(infNFe, ['dest']);
+      const icmsTot = getFirstEl(infNFe, ['ICMSTot']);
+      const issqnTot = getFirstEl(infNFe, ['ISSQNtot']);
+      const retTrib = getFirstEl(infNFe, ['retTrib']);
+      const ibsCbsTot = getFirstEl(infNFe, ['IBSCBSTot']);
+
+      const idAttr = (infNFe && infNFe.getAttribute('Id')) || '';
+      let chave = onlyDigits(idAttr).slice(-44);
+      if (chave.length !== 44) {
+        chave = onlyDigits(getText(xmlDoc, ['chNFe'])).slice(-44);
+      }
+
+      const mod = getText(ide, ['mod']) || (chave.length === 44 ? chave.slice(20, 22) : '55');
+      const tipo = mod === '65' ? 'NFCE' : 'NFE';
+      const modeloLabel =
+        mod === '65'
+          ? 'NFC-e (Nota Fiscal de Consumidor)'
+          : 'NF-e (Nota Fiscal Eletrônica - Produtos)';
+
+      const crt = getText(emit, ['CRT']);
+      const simplesNacional = crt === '1' || crt === '2' || crt === '4';
+
+      const detList = getAllEls(infNFe, 'det');
+      const cfopsSet = new Set();
+      let sumIbsItem = 0;
+      let sumCbsItem = 0;
+      let sumIsItem = 0;
+      let sumDifalItem = 0;
+
+      const itens = detList.map((det) => {
+        const prod = getFirstEl(det, ['prod']);
+        const imp = getFirstEl(det, ['imposto']);
+        const cfop = getText(prod, ['CFOP']);
+        if (cfop) cfopsSet.add(cfop);
+
+        const vICMSItem = getNum(imp, ['vICMS']);
+        const vSTItem = getNum(imp, ['vICMSST']);
+        const vIPIItem = getNum(imp, ['vIPI']);
+        const vPISItem = getNum(imp, ['vPIS']);
+        const vCOFINSItem = getNum(imp, ['vCOFINS']);
+        const vIBSItem = getNum(imp, ['vIBS']);
+        const vCBSItem = getNum(imp, ['vCBS']);
+        const vISItem = getNum(imp, ['vIS']);
+        const vDifal = getNum(imp, ['vICMSUFDest']);
+
+        sumIbsItem += vIBSItem;
+        sumCbsItem += vCBSItem;
+        sumIsItem += vISItem;
+        sumDifalItem += vDifal;
+
+        return {
+          codigo: getText(prod, ['cProd']) || '-',
+          descricao: getText(prod, ['xProd']) || 'Item sem descrição',
+          ncm: getText(prod, ['NCM']) || '-',
+          cfop: cfop || '-',
+          qtd: getNum(prod, ['qCom']) || 1,
+          un: getText(prod, ['uCom']) || 'UN',
+          vUnit: getNum(prod, ['vUnCom']),
+          vProd: getNum(prod, ['vProd']),
+          tributosItem: vICMSItem + vSTItem + vIPIItem + vPISItem + vCOFINSItem + vIBSItem + vCBSItem + vISItem
+        };
+      });
+
+      const valorProdutos = getNum(icmsTot, ['vProd']);
+      const valorBruto = getNum(icmsTot, ['vNF']) || valorProdutos;
+      const baseIcms = getNum(icmsTot, ['vBC']);
+      const baseSt = getNum(icmsTot, ['vBCST']);
+
+      const vICMS = getNum(icmsTot, ['vICMS']);
+      const vST = getNum(icmsTot, ['vST']);
+      const vFCP = getNum(icmsTot, ['vFCP']);
+      const vFCPST = getNum(icmsTot, ['vFCPST']);
+      const vDIFAL = getNum(icmsTot, ['vICMSUFDest']) || sumDifalItem;
+      const vIPI = getNum(icmsTot, ['vIPI']);
+      const vII = getNum(icmsTot, ['vII']);
+      const vPIS = getNum(icmsTot, ['vPIS']);
+      const vCOFINS = getNum(icmsTot, ['vCOFINS']);
+      const vISS = getNum(issqnTot, ['vISS']);
+      const vPISRet = getNum(retTrib, ['vRetPIS']);
+      const vCOFINSRet = getNum(retTrib, ['vRetCOFINS']);
+      const vCSLLRet = getNum(retTrib, ['vRetCSLL']);
+      const vIRRF = getNum(retTrib, ['vIRRF']);
+      const vINSSRet = getNum(retTrib, ['vRetPrev']);
+
+      const vIBS = getNum(ibsCbsTot, ['vIBS']) || sumIbsItem;
+      const vCBS = getNum(ibsCbsTot, ['vCBS']) || sumCbsItem;
+      const vIS = getNum(ibsCbsTot, ['vIS']) || sumIsItem;
+      const baseIbsCbs = getNum(ibsCbsTot, ['vBCIBSCBS']) || valorProdutos || valorBruto;
+
+      const impostos = [
+        buildTaxEntry('ICMS', vICMS, baseIcms, baseIcms > 0 ? (vICMS / baseIcms) * 100 : null),
+        buildTaxEntry('ICMS_ST', vST, baseSt),
+        buildTaxEntry('FCP', vFCP, baseIcms),
+        buildTaxEntry('FCP_ST', vFCPST, baseSt),
+        buildTaxEntry('DIFAL', vDIFAL, valorProdutos),
+        buildTaxEntry('IPI', vIPI, valorProdutos),
+        buildTaxEntry('II', vII, valorProdutos),
+        buildTaxEntry('PIS', vPIS, valorProdutos),
+        buildTaxEntry('COFINS', vCOFINS, valorProdutos),
+        buildTaxEntry('ISS', vISS, valorBruto),
+        buildTaxEntry('PIS_RET', vPISRet, valorBruto),
+        buildTaxEntry('COFINS_RET', vCOFINSRet, valorBruto),
+        buildTaxEntry('CSLL_RET', vCSLLRet, valorBruto),
+        buildTaxEntry('IRRF', vIRRF, valorBruto),
+        buildTaxEntry('INSS_RET', vINSSRet, valorBruto),
+        buildTaxEntry('IBS', vIBS, baseIbsCbs, baseIbsCbs > 0 ? (vIBS / baseIbsCbs) * 100 : null),
+        buildTaxEntry('CBS', vCBS, baseIbsCbs, baseIbsCbs > 0 ? (vCBS / baseIbsCbs) * 100 : null),
+        buildTaxEntry('IS', vIS, baseIbsCbs)
+      ].filter(Boolean);
+
+      return {
+        id: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        fileName,
+        tipo,
+        modeloLabel,
+        numero: getText(ide, ['nNF']) || 'S/N',
+        serie: getText(ide, ['serie']) || '1',
+        chaveAcesso: chave,
+        dataEmissao: getText(ide, ['dhEmi', 'dEmi']),
+        natOp: getText(ide, ['natOp']) || 'Operação Fiscal',
+        tpNF: getText(ide, ['tpNF']) || '1',
+        finNFe: getText(ide, ['finNFe']) || '1',
+        cfops: Array.from(cfopsSet),
+        simplesNacional,
+        emitente: {
+          nome: getText(emit, ['xNome', 'xFant']) || 'Emitente não informado',
+          doc: onlyDigits(getText(emit, ['CNPJ', 'CPF'])),
+          uf: getText(emit, ['UF']),
+          municipio: getText(emit, ['xMun'])
+        },
+        destinatario: {
+          nome: getText(dest, ['xNome']) || (tipo === 'NFCE' ? 'Consumidor Final' : 'Destinatário não informado'),
+          doc: onlyDigits(getText(dest, ['CNPJ', 'CPF'])),
+          uf: getText(dest, ['UF']),
+          municipio: getText(dest, ['xMun'])
+        },
+        valorBruto,
+        valorProdutos,
+        valorLiquido: 0,
+        tributosAprox: getNum(icmsTot, ['vTotTrib']),
+        impostos,
+        itens,
+        origemLeitura: origem,
+        pdfUrl: isSafePdfUrl(pdfUrl) ? pdfUrl : null
+      };
+    }
+
+    function parseCteXml(xmlDoc, fileName, origem, pdfUrl) {
+      const infCte = getFirstEl(xmlDoc, ['infCte']);
+      const ide = getFirstEl(infCte, ['ide']);
+      const emit = getFirstEl(infCte, ['emit']);
+      const vPrest = getFirstEl(infCte, ['vPrest']);
+      const imp = getFirstEl(infCte, ['imp']);
+
+      const idAttr = (infCte && infCte.getAttribute('Id')) || '';
+      let chave = onlyDigits(idAttr).slice(-44);
+      if (chave.length !== 44) {
+        chave = onlyDigits(getText(xmlDoc, ['chCTe'])).slice(-44);
+      }
+
+      // Identifica o Tomador real do frete (toma3 ou toma4)
+      let tomadorEl = getFirstEl(ide, ['toma4']);
+      if (!tomadorEl) {
+        const tomaCode = getText(ide, ['toma']);
+        const roleMap = { '0': 'rem', '1': 'exped', '2': 'receb', '3': 'dest' };
+        tomadorEl = getFirstEl(infCte, [roleMap[tomaCode] || 'dest', 'rem']);
+      }
+
+      const valorBruto = getNum(vPrest, ['vTPrest', 'vRec']);
+      const baseIcms = getNum(imp, ['vBC']);
+      const vICMS = getNum(imp, ['vICMS']);
+      const pICMS = getNum(imp, ['pICMS']);
+      const vIBS = getNum(imp, ['vIBS']);
+      const vCBS = getNum(imp, ['vCBS']);
+      const cfop = getText(ide, ['CFOP']);
+
+      const impostos = [
+        buildTaxEntry('ICMS', vICMS, baseIcms, pICMS > 0 ? pICMS : (baseIcms > 0 ? (vICMS / baseIcms) * 100 : null)),
+        buildTaxEntry('IBS', vIBS, valorBruto),
+        buildTaxEntry('CBS', vCBS, valorBruto)
+      ].filter(Boolean);
+
+      return {
+        id: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        fileName,
+        tipo: 'CTE',
+        modeloLabel: 'CT-e (Conhecimento de Transporte Eletrônico)',
+        numero: getText(ide, ['nCT']) || 'S/N',
+        serie: getText(ide, ['serie']) || '1',
+        chaveAcesso: chave,
+        dataEmissao: getText(ide, ['dhEmi']),
+        natOp: getText(ide, ['natOp']) || 'Prestação de Serviço de Transporte',
+        tpNF: '1',
+        finNFe: '1',
+        cfops: cfop ? [cfop] : [],
+        simplesNacional: getText(emit, ['CRT']) === '1',
+        emitente: {
+          nome: getText(emit, ['xNome', 'xFant']) || 'Transportadora',
+          doc: onlyDigits(getText(emit, ['CNPJ', 'CPF'])),
+          uf: getText(emit, ['UF']),
+          municipio: getText(emit, ['xMun'])
+        },
+        destinatario: {
+          nome: getText(tomadorEl, ['xNome']) || 'Tomador do Frete',
+          doc: onlyDigits(getText(tomadorEl, ['CNPJ', 'CPF'])),
+          uf: getText(tomadorEl, ['UF']),
+          municipio: getText(tomadorEl, ['xMun'])
+        },
+        valorBruto,
+        valorProdutos: valorBruto,
+        valorLiquido: getNum(vPrest, ['vRec']) || valorBruto,
+        tributosAprox: getNum(imp, ['vTotTrib']),
+        impostos,
+        itens: [],
+        origemLeitura: origem,
+        pdfUrl: isSafePdfUrl(pdfUrl) ? pdfUrl : null
+      };
+    }
+
+    function parseNfseXml(xmlDoc, fileName, origem, pdfUrl) {
+      const prest = getFirstEl(xmlDoc, ['PrestadorServico', 'Prestador', 'emit']);
+      const toma = getFirstEl(xmlDoc, ['TomadorServico', 'Tomador', 'toma']);
+      const valores = getFirstEl(xmlDoc, ['Valores', 'ValoresNfse', 'valores']) || xmlDoc;
+
+      const valorBruto = getNum(valores, ['ValorServicos', 'vServ', 'ValorTotal']) || getNum(xmlDoc, ['ValorServicos', 'vServ']);
+      const valorLiquidoXml = getNum(valores, ['ValorLiquidoNfse', 'vLiq']);
+      const baseIss = getNum(valores, ['BaseCalculo', 'vBC']) || valorBruto;
+
+      const issRetFlag = getText(valores, ['IssRetido', 'tpRetISSQN']);
+      const isIssRetido = issRetFlag === '1' || issRetFlag === '2' && /ret/i.test(issRetFlag) || getNum(valores, ['ValorIssRetido']) > 0;
+      const vISSVal = getNum(valores, ['ValorIss', 'vISSQN']);
+      const vISSRetVal = getNum(valores, ['ValorIssRetido']) || (issRetFlag === '1' ? vISSVal : 0);
+      const vISS = isIssRetido && vISSRetVal > 0 ? 0 : vISSVal;
+
+      let aliqIss = getNum(valores, ['Aliquota', 'pAliq']);
+      if (aliqIss > 0 && aliqIss < 0.25) aliqIss = aliqIss * 100;
+
+      const vIR = getNum(valores, ['ValorIr', 'vRetIRRF']);
+      const vCSLL = getNum(valores, ['ValorCsll', 'vRetCSLL']);
+      const vPIS = getNum(valores, ['ValorPis', 'vRetPIS']);
+      const vCOFINS = getNum(valores, ['ValorCofins', 'vRetCOFINS']);
+      const vINSS = getNum(valores, ['ValorInss', 'vRetCP']);
+      const vIBS = getNum(xmlDoc, ['vIBS']);
+      const vCBS = getNum(xmlDoc, ['vCBS']);
+
+      const simplesFlag = getText(xmlDoc, ['OptanteSimplesNacional', 'opSimpNac']);
+      const simplesNacional = simplesFlag === '1' || simplesFlag === '2' || simplesFlag === '3';
+
+      const impostos = [
+        buildTaxEntry('ISS', vISS, baseIss, aliqIss > 0 ? aliqIss : null),
+        buildTaxEntry('ISS_RET', vISSRetVal, baseIss, aliqIss > 0 ? aliqIss : null),
+        buildTaxEntry('IRRF', vIR, valorBruto),
+        buildTaxEntry('CSLL_RET', vCSLL, valorBruto),
+        buildTaxEntry('PIS_RET', vPIS, valorBruto),
+        buildTaxEntry('COFINS_RET', vCOFINS, valorBruto),
+        buildTaxEntry('INSS_RET', vINSS, valorBruto),
+        buildTaxEntry('IBS', vIBS, valorBruto),
+        buildTaxEntry('CBS', vCBS, valorBruto)
+      ].filter(Boolean);
+
+      return {
+        id: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        fileName,
+        tipo: 'NFSE',
+        modeloLabel: 'NFS-e (Nota Fiscal de Serviços Eletrônica)',
+        numero: getText(xmlDoc, ['Numero', 'nNFSe', 'NumeroNFe']) || 'S/N',
+        serie: getText(xmlDoc, ['Serie']) || 'Única',
+        chaveAcesso: onlyDigits(getText(xmlDoc, ['chNFSe'])).slice(-44),
+        dataEmissao: getText(xmlDoc, ['DataEmissao', 'dhEmi', 'DataEmissaoNFe']),
+        natOp: getText(xmlDoc, ['Discriminacao', 'xDescServ']) || 'Prestação de Serviços',
+        tpNF: '1',
+        finNFe: '1',
+        cfops: [],
+        simplesNacional,
+        emitente: {
+          nome: getText(prest, ['RazaoSocial', 'NomeFantasia', 'xNome']) || 'Prestador não informado',
+          doc: onlyDigits(getText(prest, ['Cnpj', 'CNPJ', 'Cpf', 'CPF'])),
+          uf: getText(prest, ['Uf', 'UF']),
+          municipio: getText(prest, ['Cidade', 'xMun'])
+        },
+        destinatario: {
+          nome: getText(toma, ['RazaoSocial', 'xNome']) || 'Tomador não informado',
+          doc: onlyDigits(getText(toma, ['Cnpj', 'CNPJ', 'Cpf', 'CPF'])),
+          uf: getText(toma, ['Uf', 'UF']),
+          municipio: getText(toma, ['Cidade', 'xMun'])
+        },
+        valorBruto,
+        valorProdutos: valorBruto,
+        valorLiquido: valorLiquidoXml,
+        tributosAprox: getNum(xmlDoc, ['vTotTrib']),
+        impostos,
+        itens: [
+          {
+            codigo: getText(xmlDoc, ['ItemListaServico', 'cTribNac']) || 'SERV',
+            descricao: (getText(xmlDoc, ['Discriminacao', 'xDescServ']) || 'Prestação de Serviços').slice(0, 140),
+            ncm: '-',
+            cfop: '-',
+            qtd: 1,
+            un: 'SV',
+            vUnit: valorBruto,
+            vProd: valorBruto,
+            tributosItem: vISS + vISSRetVal + vIR + vCSLL + vPIS + vCOFINS + vINSS
+          }
+        ],
+        origemLeitura: origem,
+        pdfUrl: isSafePdfUrl(pdfUrl) ? pdfUrl : null
+      };
+    }
+
+    // =========================================================================
+    // 6. MOTOR PDF REAL NO NAVEGADOR (PDF.js — LEITURA ESPACIAL 2D POR COLUNA)
+    // =========================================================================
+    function extractMoneyFromText(text) {
+      const m = String(text || '').match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/);
+      return m ? parsePtBrNumber(m[1]) : null;
+    }
+
+    function isMoneyOnlyCell(text) {
+      const cleaned = String(text || '').replace(/R\$|\s/g, '');
+      return /^\d{1,3}(?:\.\d{3})*,\d{2}$|^\d+,\d{2}$/.test(cleaned);
+    }
+
+    async function extractPdfStructuredData(arrayBuffer) {
+      if (!window.pdfjsLib) {
+        throw new Error('Biblioteca PDF.js indisponível no momento.');
+      }
+      const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+      const pdf = await loadingTask.promise;
+      const pages = [];
+      const allLines = [];
+      const maxPages = Math.min(pdf.numPages, 6);
+
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const rawTokens = [];
+
+        content.items.forEach((item) => {
+          const str = (item.str || '').replace(/\s+/g, ' ').trim();
+          if (!str) return;
+          const tr = item.transform || [10, 0, 0, 10, 0, 0];
+          const fontSize = Math.max(Math.abs(tr[0]) || 0, Math.abs(tr[3]) || 0) || 8;
+          const x = Number(tr[4]) || 0;
+          const y = Number(tr[5]) || 0;
+          const width = item.width && item.width > 0 ? Number(item.width) : str.length * fontSize * 0.52;
+          rawTokens.push({ str, x, y, width, xEnd: x + width, fontSize });
+        });
+
+        // Agrupa tokens em linhas visuais (eixo Y de cima para baixo)
+        rawTokens.sort((a, b) => b.y - a.y || a.x - b.x);
+        const rows = [];
+        rawTokens.forEach((tok) => {
+          let targetRow = null;
+          for (let r = rows.length - 1; r >= 0; r--) {
+            if (Math.abs(rows[r].y - tok.y) <= 3.5) {
+              targetRow = rows[r];
+              break;
+            }
+            if (rows[r].y - tok.y > 6) break;
+          }
+          if (!targetRow) {
+            targetRow = { y: tok.y, tokens: [] };
+            rows.push(targetRow);
+          }
+          targetRow.tokens.push(tok);
+        });
+
+        // Agrupa palavras da mesma célula preservando a separação exata entre colunas do DANFE
+        const structuredRows = rows.map((row) => {
+          row.tokens.sort((a, b) => a.x - b.x);
+          const cells = [];
+
+          row.tokens.forEach((tok) => {
+            const prev = cells[cells.length - 1];
+            const prevIsMoney = prev ? isMoneyOnlyCell(prev.text) : false;
+            const tokIsMoney = isMoneyOnlyCell(tok.str);
+            const avgFont = prev ? (prev.fontSize + tok.fontSize) / 2 : tok.fontSize;
+            const gapLimit = Math.max(2.5, Math.min(7.5, avgFont * 0.68));
+            const gap = prev ? tok.x - prev.xMax : Infinity;
+
+            // Nunca funde dois valores monetários de colunas vizinhas nem mistura R$ isolado com outro campo
+            const allowMerge =
+              prev &&
+              gap <= gapLimit &&
+              !(prevIsMoney && tokIsMoney) &&
+              !(prevIsMoney && !tokIsMoney && gap > 1.5);
+
+            if (allowMerge) {
+              prev.text = `${prev.text} ${tok.str}`;
+              prev.xMax = Math.max(prev.xMax, tok.xEnd);
+              prev.fontSize = Math.max(prev.fontSize, tok.fontSize);
+            } else {
+              cells.push({
+                text: tok.str,
+                xMin: tok.x,
+                xMax: tok.xEnd,
+                y: tok.y,
+                fontSize: tok.fontSize
+              });
+            }
+          });
+
+          const lineText = cells.map((c) => c.text).join('  ');
+          allLines.push(lineText);
+          return { y: row.y, cells, lineText };
+        });
+
+        pages.push({ pageNumber: p, rows: structuredRows });
+      }
+
+      return { pages, lines: allLines };
+    }
+
+    // Busca precisa por coordenadas X/Y + pareamento 1-para-1 em grades de DANFE
+    function findMoneyBySpatialLabel(pages, labelRegex) {
+      let foundZero = false;
+
+      for (let p = 0; p < pages.length; p++) {
+        const rows = pages[p].rows;
+
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+          const row = rows[rIdx];
+          const nonMoneyCells = row.cells.filter((c) => !isMoneyOnlyCell(c.text));
+          const candidates = [];
+
+          row.cells.forEach((cell) => {
+            const colPos = nonMoneyCells.indexOf(cell);
+            candidates.push({
+              text: cell.text,
+              xMin: cell.xMin,
+              xMax: cell.xMax,
+              yTop: row.y,
+              yBottom: row.y,
+              rowIdx: rIdx,
+              colPos,
+              totalHeaderCols: nonMoneyCells.length
+            });
+
+            // Suporta cabeçalhos de 2 linhas dentro da mesma caixinha do DANFE
+            if (!isMoneyOnlyCell(cell.text) && rIdx + 1 < rows.length) {
+              const nextRow = rows[rIdx + 1];
+              const dy = row.y - nextRow.y;
+              if (dy > 2 && dy <= 11.5) {
+                nextRow.cells.forEach((below) => {
+                  if (isMoneyOnlyCell(below.text)) return;
+                  const overlapsX = below.xMin <= cell.xMax + 6 && below.xMax >= cell.xMin - 6;
+                  if (overlapsX) {
+                    candidates.push({
+                      text: `${cell.text} ${below.text}`,
+                      xMin: Math.min(cell.xMin, below.xMin),
+                      xMax: Math.max(cell.xMax, below.xMax),
+                      yTop: row.y,
+                      yBottom: nextRow.y,
+                      rowIdx: rIdx + 1,
+                      colPos,
+                      totalHeaderCols: nonMoneyCells.length
+                    });
+                  }
+                });
+              }
+            }
+          });
+
+          for (const cand of candidates) {
+            const normText = normalizeSearchText(cand.text);
+            const match = normText.match(labelRegex);
+            if (!match) continue;
+
+            // Caso A: valor na própria célula logo após o rótulo (ex.: "Valor Total: R$ 10.500,00")
+            const afterInCell = cand.text.slice(match.index + match[0].length);
+            const inCellVal = extractMoneyFromText(afterInCell);
+            if (inCellVal !== null) {
+              if (inCellVal > 0) return inCellVal;
+              foundZero = true;
+              continue;
+            }
+
+            // Caso B: layout horizontal (NFS-e) — valor na célula imediatamente à direita na mesma linha
+            const baseRow = rows[cand.rowIdx];
+            for (let j = 0; j < baseRow.cells.length; j++) {
+              const rightCell = baseRow.cells[j];
+              if (rightCell.xMin <= cand.xMax - 2) continue;
+              const trimmed = rightCell.text.trim();
+              if (/^(R\$|:|-)$/.test(trimmed)) continue;
+              const rightVal = extractMoneyFromText(trimmed);
+              if (rightVal !== null && (isMoneyOnlyCell(trimmed) || /R\$/.test(trimmed))) {
+                if (rightVal > 0) return rightVal;
+                foundZero = true;
+              }
+              break;
+            }
+
+            // Caso C: layout em grade vertical (DANFE / DACTE) — valor na mesma coluna logo abaixo
+            const colLeft = cand.xMin - 6;
+            let colRight = Infinity;
+
+            for (let hr = Math.max(0, rIdx - 1); hr <= Math.min(rows.length - 1, cand.rowIdx); hr++) {
+              if (Math.abs(rows[hr].y - cand.yTop) > 10 && Math.abs(rows[hr].y - cand.yBottom) > 6) continue;
+              rows[hr].cells.forEach((other) => {
+                if (isMoneyOnlyCell(other.text)) return;
+                if (other.xMin > cand.xMax - 2 && other.xMin > cand.xMin + 10 && other.xMin < colRight) {
+                  colRight = other.xMin - 2;
+                }
+              });
+            }
+
+            for (let k = cand.rowIdx + 1; k < rows.length; k++) {
+              const valRow = rows[k];
+              const dy = cand.yBottom - valRow.y;
+              if (dy < 3) continue;
+              if (dy > 36) break;
+
+              const moneyCellsInRow = valRow.cells
+                .map((c) => {
+                  const val = extractMoneyFromText(c.text);
+                  if (val === null) return null;
+                  return { val, xMin: c.xMin, xMax: c.xMax, cx: (c.xMin + c.xMax) / 2 };
+                })
+                .filter(Boolean);
+
+              if (moneyCellsInRow.length === 0) continue;
+
+              // C1: Pareamento 1-para-1 quando a linha de cabeçalho e a linha de valores têm o mesmo nº de colunas
+              if (
+                cand.totalHeaderCols >= 2 &&
+                cand.colPos >= 0 &&
+                moneyCellsInRow.length === cand.totalHeaderCols
+              ) {
+                const exactVal = moneyCellsInRow[cand.colPos].val;
+                if (exactVal > 0) return exactVal;
+                foundZero = true;
+                break;
+              }
+
+              // C2: Filtro estrito pela faixa horizontal [colLeft, colRight] da coluna (cobre números alinhados à direita na caixa)
+              const insideMatches = moneyCellsInRow.filter(
+                (m) =>
+                  (m.cx >= colLeft && m.cx <= colRight) ||
+                  (m.xMax >= colLeft + 4 && m.xMax <= colRight + 4 && m.xMin >= colLeft - 14)
+              );
+
+              if (insideMatches.length > 0) {
+                const boxMid = colRight === Infinity ? cand.xMax + 20 : (colLeft + colRight) / 2;
+                insideMatches.sort((a, b) => Math.abs(a.cx - boxMid) - Math.abs(b.cx - boxMid));
+                const picked = insideMatches[0].val;
+                if (picked > 0) return picked;
+                foundZero = true;
+                break;
+              }
+
+              // Se encontramos uma linha cheia de valores monetários e nenhum caiu na coluna deste campo, para de descer
+              if (moneyCellsInRow.length >= 2) break;
+            }
+          }
+        }
+      }
+
+      return foundZero ? 0 : 0;
+    }
+
+    async function parsePdfFile(file) {
+      const blobUrl = URL.createObjectURL(file);
+      const buffer = await file.arrayBuffer();
+      let pages = [];
+      let lines = [];
+
+      try {
+        const extracted = await extractPdfStructuredData(buffer);
+        pages = extracted.pages;
+        lines = extracted.lines;
+      } catch (err) {
+        console.warn('Falha ao ler PDF com PDF.js:', err);
+      }
+
+      const fullText = lines.join('\n');
+      const normFull = normalizeSearchText(fullText);
+      const hasReadableText = fullText.replace(/\s+/g, '').length > 40;
+
+      // 1) Busca Chave de 44 dígitos no PDF
+      let chave44 = '';
+      const candidateMatches = fullText.match(/(?:\d[\s.-]*){44,50}/g) || [];
+      for (const rawCand of candidateMatches) {
+        const digits = onlyDigits(rawCand);
+        if (digits.length >= 44) {
+          for (let start = 0; start <= digits.length - 44; start++) {
+            const sub = digits.slice(start, start + 44);
+            if (isValidChaveMod11(sub)) {
+              chave44 = sub;
+              break;
+            }
+          }
+        }
+        if (chave44) break;
+      }
+
+      // Se a API SEFAZ estiver conectada e achamos a chave no PDF, já baixa o XML 100% oficial!
+      if (chave44 && state.sefazConfig.endpointUrl) {
+        try {
+          const apiDoc = await fetchDocumentFromSefazApi(chave44, blobUrl);
+          if (apiDoc) {
+            showToast('Chave detectada no PDF e XML completo baixado automaticamente da API SEFAZ!', 'success');
+            return apiDoc;
+          }
+        } catch (_) {
+          // Segue com a leitura direta do texto do PDF
+        }
+      }
+
+      const decoded = chave44 ? decodeChave44(chave44) : null;
+
+      // 2) Identifica tipo do documento
+      let tipo = decoded ? decoded.tipo : 'NFE';
+      let modeloLabel = decoded ? decoded.modeloLabel : 'DANFE / NF-e (PDF)';
+      if (!decoded) {
+        if (/DACTE|CONHECIMENTO DE TRANSPORTE/.test(normFull)) {
+          tipo = 'CTE';
+          modeloLabel = 'DACTE / CT-e (PDF)';
+        } else if (/NFS-?E|NOTA FISCAL DE SERVICO|PREFEITURA|ISSQN/.test(normFull)) {
+          tipo = 'NFSE';
+          modeloLabel = 'NFS-e (PDF de Serviços)';
+        } else if (/NFC-?E|CONSUMIDOR ELETRONICA/.test(normFull)) {
+          tipo = 'NFCE';
+          modeloLabel = 'NFC-e (PDF)';
+        }
+      }
+
+      // 3) Extrai CNPJs e CPFs válidos
+      const cnpjMatches = Array.from(fullText.matchAll(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g))
+        .map((m) => onlyDigits(m[0]))
+        .filter((d) => isValidCnpj(d));
+      const uniqueCnpjs = Array.from(new Set(cnpjMatches));
+
+      const cpfMatches = Array.from(fullText.matchAll(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g))
+        .map((m) => onlyDigits(m[0]))
+        .filter((d) => isValidCpf(d));
+      const uniqueCpfs = Array.from(new Set(cpfMatches));
+
+      const emitCnpj = (decoded && decoded.cnpjEmit) || uniqueCnpjs[0] || '';
+      const destDoc = uniqueCnpjs.find((c) => c !== emitCnpj) || uniqueCpfs[0] || '';
+
+      // 4) Número, Data, CFOPs e Entrada/Saída
+      let numero = (decoded && decoded.numero) || '';
+      if (!numero) {
+        const numMatch = normFull.match(/(?:N[º°O.]?\s*:?\s*)(\d{1,9})/);
+        numero = numMatch ? numMatch[1] : 'S/N';
+      }
+
+      const dateMatch = fullText.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+      const dataEmissao = dateMatch ? dateMatch[1] : (decoded ? decoded.dataEmissao : '');
+
+      let tpNF = '1';
+      if (/\b0\s*[-–]?\s*ENTRADA\b/.test(normFull) && !/\b1\s*[-–]?\s*SAIDA\b[\s\S]{0,18}\b1\b/.test(normFull)) {
+        tpNF = '0';
+      }
+
+      const cfopHits = Array.from(fullText.matchAll(/\b([123567]\d{3})\b/g)).map((m) => m[1]);
+      const cfops = Array.from(new Set(cfopHits)).slice(0, 6);
+
+      // 5) Valores e Impostos do PDF (com precisão espacial 2D por coluna)
+      const valorProdutos = findMoneyBySpatialLabel(
+        pages,
+        /(?:V(?:ALOR|L)?\.?\s*(?:TOTAL|TOT\.?)\s*(?:DOS?\s+)?PRODUTOS?|VALOR\s+DOS\s+PRODUTOS?|VALOR\s+(?:TOTAL\s+)?DOS\s+SERVICOS?)/
+      );
+      const valorTotalNota = findMoneyBySpatialLabel(
+        pages,
+        /(?:V(?:ALOR|L)?\.?\s*(?:TOTAL|TOT\.?)\s*(?:DA\s+)?NOTA|TOTAL\s+DA\s+NOTA|V(?:ALOR|L)?\.?\s*(?:TOTAL|TOT\.?)\s*(?:DO\s+)?(?:DOCUMENTO|SERVICO|PRESTACAO)|VALOR\s+TOTAL\s+A\s+PAGAR|VALOR\s+A\s+RECEBER|TOTAL\s+GERAL)/
+      );
+      const valorLiquidoPdf = findMoneyBySpatialLabel(
+        pages,
+        /(?:VALOR\s+LIQUIDO(?:\s+DA\s+NFS|\s+DA\s+NOTA|\s+A\s+PAGAR)?|VL\.?\s*LIQUIDO)/
+      );
+      const baseIcms = findMoneyBySpatialLabel(
+        pages,
+        /(?:BASE\s+(?:DE\s+)?CALC(?:ULO|\.?)\s*(?:DO\s+)?ICMS(?!\s*S\.?T|\s*SUB)|\bBC\s+ICMS(?!\s*S\.?T|\s*SUB))/
+      );
+      const valorCanhoto = findMoneyBySpatialLabel(
+        pages,
+        /(?:VALOR\s+TOTAL\s*:|VALOR\s+ORIGINAL)/
+      );
+
+      const vICMS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?ICMS(?!\s*S\.?T|\s*SUB|\s*UF|\s*DESON))/);
+      const vST = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?ICMS\s*(?:S\.?T\.?|SUB)|ICMS\s+SUBST)/);
+      const vFCP = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?FCP(?!\s*ST))/);
+      const vIPI = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:TOTAL\s+)?(?:DO\s+)?IPI)/);
+      const vPIS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?PIS\b|^\s*PIS\s*$)/);
+      const vCOFINS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DA\s+)?COFINS\b|^\s*COFINS\s*$)/);
+      const vISS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?ISS(?:QN)?(?!\s*RET)|^\s*ISS(?:QN)?\s*$)/);
+      const vISSRet = findMoneyBySpatialLabel(pages, /(?:ISS(?:QN)?\s+RETIDO|V(?:ALOR|L)?\.?\s*(?:DO\s+)?ISS\s+RET)/);
+      const vIRRF = findMoneyBySpatialLabel(pages, /(?:\bIRRF\b|I\.?R\.?\s+RETIDO|V(?:ALOR|L)?\.?\s*(?:DO\s+)?IR\b)/);
+      const vCSLL = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DA\s+)?CSLL\b|^\s*CSLL\s*$)/);
+      const vINSS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?INSS\b|^\s*INSS\s*$)/);
+      const vIBS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DO\s+)?IBS\b|^\s*IBS\s*$)/);
+      const vCBS = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:DA\s+)?CBS\b|^\s*CBS\s*$)/);
+      const tribAprox = findMoneyBySpatialLabel(pages, /(?:V(?:ALOR|L)?\.?\s*(?:APROX\.?|TOT\.?)\s*(?:DOS\s+)?TRIBUTOS|TRIBUTOS\s+APROX|V\.\s*TOT\.\s*TRIB)/);
+
+      const valorBruto =
+        valorTotalNota ||
+        (valorProdutos > 0 ? valorProdutos + vIPI + vST : 0) ||
+        valorCanhoto ||
+        valorLiquidoPdf ||
+        baseIcms;
+
+      const impostos = [
+        buildTaxEntry('ICMS', vICMS, baseIcms, baseIcms > 0 ? (vICMS / baseIcms) * 100 : null),
+        buildTaxEntry('ICMS_ST', vST),
+        buildTaxEntry('FCP', vFCP, baseIcms),
+        buildTaxEntry('IPI', vIPI, valorProdutos || valorBruto),
+        buildTaxEntry('PIS', vPIS, valorProdutos || valorBruto),
+        buildTaxEntry('COFINS', vCOFINS, valorProdutos || valorBruto),
+        buildTaxEntry('ISS', vISS, valorBruto),
+        buildTaxEntry('ISS_RET', vISSRet, valorBruto),
+        buildTaxEntry('IRRF', vIRRF, valorBruto),
+        buildTaxEntry('CSLL_RET', vCSLL, valorBruto),
+        buildTaxEntry('INSS_RET', vINSS, valorBruto),
+        buildTaxEntry('IBS', vIBS, valorBruto),
+        buildTaxEntry('CBS', vCBS, valorBruto)
+      ].filter(Boolean);
+
+      // 6) Detecção de Cancelamento / Denegação / Inutilização no PDF
+      let situacaoFiscal = 'AUTORIZADA';
+      let motivoCancelamento = '';
+      if (/\b(NOTA\s+FISCAL\s+CANCELADA|NF-?E\s+CANCELADA|NFC-?E\s+CANCELADA|CT-?E\s+CANCELADA|NFS-?E\s+CANCELADA|DANFE\s+CANCELAD[OA]|DACTE\s+CANCELAD[OA]|CANCELADA\s+NA\s+SEFAZ|CANCELAMENTO\s+HOMOLOGADO|EVENTO\s+DE\s+CANCELAMENTO|DOCUMENTO\s+CANCELADO|SITUACAO\s*:?\s*CANCELADA|STATUS\s*:?\s*CANCELADA)\b/.test(normFull)) {
+        situacaoFiscal = 'CANCELADA';
+        motivoCancelamento = 'Carimbo ou status de CANCELADA identificado no texto do PDF.';
+      } else if (/\b(USO\s+DENEGADO|NOTA\s+FISCAL\s+DENEGADA|NF-?E\s+DENEGADA|CT-?E\s+DENEGADA|DENEGACAO\s+DE\s+USO)\b/.test(normFull)) {
+        situacaoFiscal = 'DENEGADA';
+        motivoCancelamento = 'Carimbo de USO DENEGADO identificado no texto do PDF.';
+      } else if (/\b(NUMERACAO\s+INUTILIZADA|NF-?E\s+INUTILIZADA|INUTILIZACAO\s+DE\s+NUMERO)\b/.test(normFull)) {
+        situacaoFiscal = 'INUTILIZADA';
+        motivoCancelamento = 'Indicação de numeração INUTILIZADA identificada no texto do PDF.';
+      }
+
+      const extractedSomething = hasReadableText && (valorBruto > 0 || Boolean(chave44) || uniqueCnpjs.length > 0);
+      const natOp = extractedSomething
+        ? 'Dados extraídos automaticamente por coluna da camada de texto do PDF (para 100% de precisão por item, prefira o XML oficial).'
+        : 'Este PDF aparenta ser uma imagem digitalizada (sem camada de texto selecionável). Envie o XML oficial ou consulte pela Chave de 44 dígitos.';
+
+      const doc = {
+        id: 'pdf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        fileName: file.name,
+        tipo,
+        modeloLabel,
+        numero,
+        serie: (decoded && decoded.serie) || '1',
+        chaveAcesso: chave44,
+        dataEmissao,
+        natOp,
+        tpNF,
+        finNFe: /DEVOLUCAO|ESTORNO/.test(normFull) ? '4' : '1',
+        cfops,
+        simplesNacional: /SIMPLES\s+NACIONAL/.test(normFull),
+        emitente: {
+          nome: emitCnpj ? `Empresa CNPJ ${formatCnpjCpf(emitCnpj)}` : file.name,
+          doc: emitCnpj,
+          uf: decoded ? decoded.uf : '',
+          municipio: ''
+        },
+        destinatario: {
+          nome: destDoc ? `Participante ${formatCnpjCpf(destDoc)}` : 'Não identificado no PDF',
+          doc: destDoc,
+          uf: '',
+          municipio: ''
+        },
+        valorBruto,
+        valorProdutos,
+        valorLiquido: valorLiquidoPdf,
+        tributosAprox: tribAprox,
+        impostos,
+        itens: [],
+        origemLeitura: hasReadableText ? 'PDF_EXTRAIDO' : 'PDF_IMAGEM',
+        pdfUrl: blobUrl,
+        situacaoFiscal,
+        motivoCancelamento,
+        fonteCancelamento: situacaoFiscal !== 'AUTORIZADA' ? 'Leitura PDF' : ''
+      };
+
+      if (chave44 && state.cancelledKeys[chave44] && !isDocInactive(doc)) {
+        applyCancelInfoToDoc(doc, state.cancelledKeys[chave44]);
+      }
+
+      return finalizeTaxSummary(doc);
+    }
+
+    // =========================================================================
+    // 7. CONSULTA POR CHAVE DE 44 DÍGITOS E INTEGRAÇÃO API SEFAZ
+    // =========================================================================
+    async function fetchDocumentFromSefazApi(chave44, fallbackPdfUrl = null) {
+      const cfg = state.sefazConfig;
+      if (!cfg.endpointUrl) return null;
+
+      const targetUrl = cfg.endpointUrl.includes('{chave}')
+        ? cfg.endpointUrl.replace(/\{chave\}/g, chave44)
+        : `${cfg.endpointUrl.replace(/\/$/, '')}/${chave44}`;
+
+      if (!targetUrl.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(targetUrl)) {
+        throw new Error('Por segurança, o endpoint da API SEFAZ deve usar HTTPS.');
+      }
+
+      const headers = { Accept: 'application/json, application/xml, text/xml' };
+      if (cfg.token) {
+        headers[cfg.headerName || 'Authorization'] = cfg.token;
+      }
+
+      const resp = await fetchWithTimeout(targetUrl, { method: 'GET', headers }, 18000);
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.error) msg = errJson.error;
+        } catch (_) {}
+        throw new Error(msg);
+      }
+
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      let xmlText = '';
+      let pdfUrl = fallbackPdfUrl;
+      let data = null;
+
+      if (ct.includes('xml')) {
+        xmlText = await resp.text();
+      } else {
+        data = await resp.json();
+        xmlText = data.xml || data.xml_nfe || '';
+        if (data.pdfBase64) {
+          pdfUrl = base64PdfToBlobUrl(data.pdfBase64);
+        } else if (data.pdfUrl && isSafePdfUrl(data.pdfUrl)) {
+          pdfUrl = data.pdfUrl;
+        }
+      }
+
+      if (!xmlText) {
+        throw new Error('A API SEFAZ respondeu sem o XML da nota.');
+      }
+
+      const parsedDoc = parseXmlDocument(xmlText, `SEFAZ_${chave44}.xml`, 'CHAVE_API', pdfUrl);
+      if (parsedDoc && !parsedDoc.__isCancellationEventOnly && data) {
+        if (data.origemOperacao) parsedDoc.origemOperacaoApi = data.origemOperacao;
+        if (data.situacaoFiscal && !isDocInactive(parsedDoc)) {
+          parsedDoc.situacaoFiscal = data.situacaoFiscal;
+          if (data.motivoCancelamento) parsedDoc.motivoCancelamento = data.motivoCancelamento;
+          if (data.dataCancelamento) parsedDoc.dataCancelamento = data.dataCancelamento;
+          if (data.protocoloCancelamento) parsedDoc.protocoloCancelamento = data.protocoloCancelamento;
+          if (data.cStatCancelamento) parsedDoc.cStatCancelamento = data.cStatCancelamento;
+          if (isDocInactive(parsedDoc)) {
+            parsedDoc.fonteCancelamento = `API SEFAZ (${data.fonte || 'Provedor'})`;
+          }
+        }
+      }
+      return parsedDoc;
+    }
+
+    async function consultarPorChave() {
+      const input = document.getElementById('chaveInput');
+      const btn = document.getElementById('btnConsultarChave');
+      if (!input) return;
+
+      const digits = onlyDigits(input.value);
+      const decoded = decodeChave44(digits);
+
+      if (!decoded.valid) {
+        showToast(decoded.reason, 'error');
+        return;
+      }
+
+      const origText = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Consultando...';
+      }
+
+      try {
+        if (state.sefazConfig.endpointUrl) {
+          try {
+            const apiDoc = await fetchDocumentFromSefazApi(digits, null);
+            if (apiDoc) {
+              addDocument(apiDoc);
+              if (isDocInactive(apiDoc)) {
+                showToast(`Atenção: Nota baixada via API SEFAZ consta como ${apiDoc.situacaoFiscal} (excluída dos totais).`, 'warning');
+                return;
+              }
+              const origemLabel =
+                apiDoc.origemOperacaoApi === 'EMITIDA_SAIDA'
+                  ? 'Nota de SAÍDA (Emitida) baixada via API SEFAZ!'
+                  : apiDoc.origemOperacaoApi === 'RECEBIDA_ENTRADA'
+                  ? 'Nota de ENTRADA (Recebida) baixada via API SEFAZ!'
+                  : 'XML e dados fiscais baixados via API SEFAZ!';
+              showToast(origemLabel, 'success');
+              return;
+            }
+          } catch (apiErr) {
+            showToast(`API SEFAZ indisponível para esta chave (${apiErr.message}). Exibindo decodificação local.`, 'warning');
+          }
+        }
+
+        const doc = {
+          id: 'key_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          fileName: `chave_${digits}.txt`,
+          tipo: decoded.tipo,
+          modeloLabel: decoded.modeloLabel,
+          numero: decoded.numero,
+          serie: decoded.serie,
+          chaveAcesso: digits,
+          dataEmissao: decoded.dataEmissao,
+          natOp: 'Dados decodificados diretamente da chave de 44 dígitos. Conecte a API SEFAZ no topo para baixar automaticamente o XML completo com itens, impostos e status de cancelamento.',
+          tpNF: '1',
+          finNFe: '1',
+          cfops: [],
+          simplesNacional: false,
+          emitente: {
+            nome: `Empresa CNPJ ${formatCnpjCpf(decoded.cnpjEmit)}`,
+            doc: decoded.cnpjEmit,
+            uf: decoded.uf,
+            municipio: ''
+          },
+          destinatario: {
+            nome: 'Disponível no XML completo da SEFAZ',
+            doc: '',
+            uf: '',
+            municipio: ''
+          },
+          valorBruto: 0,
+          valorProdutos: 0,
+          valorLiquido: 0,
+          tributosAprox: 0,
+          impostos: [],
+          itens: [],
+          origemLeitura: 'CHAVE_DECODIFICADA',
+          pdfUrl: null,
+          situacaoFiscal: 'AUTORIZADA'
+        };
+
+        if (state.cancelledKeys[digits]) {
+          applyCancelInfoToDoc(doc, state.cancelledKeys[digits]);
+        }
+
+        addDocument(finalizeTaxSummary(doc));
+        showToast('Chave validada (Módulo 11 SEFAZ) e decodificada localmente!', 'info');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
+    }
+
+    // =========================================================================
+    // 8. GERENCIAMENTO DE DOCUMENTOS E VINCULAÇÃO DE CANCELAMENTOS
+    // =========================================================================
+    function buildStandaloneCancelDoc(chave44, fileName, info) {
+      const decoded = decodeChave44(chave44);
+      const uf = decoded.valid ? decoded.uf : (UF_CODE_MAP[chave44.slice(0, 2)] || '');
+      const cnpjEmit = chave44.slice(6, 20);
+      const modelo = chave44.slice(20, 22);
+      const numero = String(parseInt(chave44.slice(25, 34), 10) || 'S/N');
+      const tipo = modelo === '65' ? 'NFCE' : modelo === '57' ? 'CTE' : 'NFE';
+      const modeloLabel =
+        modelo === '65'
+          ? 'NFC-e (Evento de Cancelamento)'
+          : modelo === '57'
+          ? 'CT-e (Evento de Cancelamento)'
+          : 'NF-e (Evento de Cancelamento)';
+
+      return finalizeTaxSummary({
+        id: 'evt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        fileName: fileName || `cancelamento_${chave44}.xml`,
+        tipo,
+        modeloLabel,
+        numero,
+        serie: String(parseInt(chave44.slice(22, 25), 10) || '1'),
+        chaveAcesso: chave44,
+        dataEmissao: `20${chave44.slice(2, 4)}-${chave44.slice(4, 6)}-01`,
+        natOp: info.motivo || 'Evento de cancelamento oficial registrado na SEFAZ',
+        tpNF: '1',
+        finNFe: '1',
+        cfops: [],
+        simplesNacional: false,
+        emitente: {
+          nome: `Empresa CNPJ ${formatCnpjCpf(cnpjEmit)}`,
+          doc: cnpjEmit,
+          uf,
+          municipio: ''
+        },
+        destinatario: {
+          nome: 'Disponível no XML da nota original',
+          doc: '',
+          uf: '',
+          municipio: ''
+        },
+        valorBruto: 0,
+        valorProdutos: 0,
+        valorLiquido: 0,
+        tributosAprox: 0,
+        impostos: [],
+        itens: [],
+        origemLeitura: 'EVENTO_CANCELAMENTO',
+        pdfUrl: null,
+        situacaoFiscal: info.status || 'CANCELADA',
+        motivoCancelamento: info.motivo || '',
+        dataCancelamento: info.dataEvento || '',
+        protocoloCancelamento: info.protocolo || '',
+        cStatCancelamento: info.cStat || '135',
+        fonteCancelamento: info.fonte || 'Evento XML SEFAZ'
+      });
+    }
+
+    function addDocument(doc) {
+      if (!doc) return;
+
+      if (doc.__isCancellationEventOnly) {
+        const chave = onlyDigits(doc.chaveAcesso);
+        const existingNote = state.documents.find(
+          (d) => onlyDigits(d.chaveAcesso) === chave && d.origemLeitura !== 'EVENTO_CANCELAMENTO'
+        );
+
+        if (existingNote) {
+          applyCancelInfoToDoc(existingNote, doc.cancelInfo);
+          selectDocument(existingNote.id);
+          renderConsolidatedPanel();
+          showToast(`Cancelamento vinculado automaticamente à nota #${existingNote.numero} (excluída dos totais).`, 'warning');
+          return;
+        }
+
+        const existingEvt = state.documents.find(
+          (d) => onlyDigits(d.chaveAcesso) === chave && d.origemLeitura === 'EVENTO_CANCELAMENTO'
+        );
+        if (existingEvt) {
+          applyCancelInfoToDoc(existingEvt, doc.cancelInfo);
+          selectDocument(existingEvt.id);
+          renderConsolidatedPanel();
+          showToast(`Evento de cancelamento atualizado para a nota #${existingEvt.numero}.`, 'warning');
+          return;
+        }
+
+        const standalone = buildStandaloneCancelDoc(chave, doc.fileName, doc.cancelInfo);
+        state.documents.unshift(standalone);
+        state.selectedDocId = standalone.id;
+        updateAfterDocChange();
+        showToast(`Evento de cancelamento registrado! Se você enviar o XML original da nota #${standalone.numero}, ela será marcada como CANCELADA automaticamente.`, 'warning');
+        return;
+      }
+
+      const chaveDoc = onlyDigits(doc.chaveAcesso);
+      if (chaveDoc && state.cancelledKeys[chaveDoc] && !isDocInactive(doc)) {
+        applyCancelInfoToDoc(doc, state.cancelledKeys[chaveDoc]);
+      } else if (chaveDoc && isDocInactive(doc)) {
+        state.cancelledKeys[chaveDoc] = {
+          status: doc.situacaoFiscal,
+          cStat: doc.cStatCancelamento || '',
+          protocolo: doc.protocoloCancelamento || '',
+          dataEvento: doc.dataCancelamento || '',
+          motivo: doc.motivoCancelamento || '',
+          fonte: doc.fonteCancelamento || 'Nota Fiscal'
+        };
+      }
+
+      if (chaveDoc) {
+        state.documents = state.documents.filter((d) => {
+          const sameKey = onlyDigits(d.chaveAcesso) === chaveDoc;
+          if (!sameKey) return true;
+          if (d.origemLeitura === 'EVENTO_CANCELAMENTO') return false;
+          if (d.origemLeitura === 'CHAVE_DECODIFICADA' && doc.origemLeitura !== 'CHAVE_DECODIFICADA') return false;
+          return true;
+        });
+      }
+
+      state.documents.unshift(doc);
+      state.selectedDocId = doc.id;
+      state.activeTaxFilter = 'TODOS';
+      state.showItemsTable = false;
+      updateAfterDocChange();
+
+      if (isDocInactive(doc) && doc.origemLeitura !== 'CHAVE_API') {
+        showToast(`Atenção: Nota #${doc.numero} identificada como ${doc.situacaoFiscal} e excluída dos totais do Consolidado.`, 'warning');
+      }
+    }
+
+    function updateAfterDocChange() {
+      const badge = document.getElementById('docCountBadge');
+      if (badge) badge.textContent = String(state.documents.length);
+      updateAutoCnpjBadge();
+      renderDocStrip();
+      renderAnalysisPanel();
+      renderConsolidatedPanel();
+    }
+
+    function selectDocument(id) {
+      state.selectedDocId = id;
+      state.activeTaxFilter = 'TODOS';
+      state.showItemsTable = false;
+      if (state.mainView !== 'analyze') {
+        switchMainView('analyze');
+      } else {
+        renderDocStrip();
+        renderAnalysisPanel();
+      }
+    }
+
+    function removeDocument(id) {
+      const target = state.documents.find((d) => d.id === id);
+      if (target && target.pdfUrl && target.pdfUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(target.pdfUrl); } catch (_) {}
+      }
+      state.documents = state.documents.filter((d) => d.id !== id);
+      if (state.selectedDocId === id) {
+        state.selectedDocId = state.documents.length > 0 ? state.documents[0].id : null;
+      }
+      updateAfterDocChange();
+    }
+
+    function clearAllDocuments() {
+      state.documents.forEach((d) => {
+        if (d.pdfUrl && d.pdfUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(d.pdfUrl); } catch (_) {}
+        }
+      });
+      state.documents = [];
+      state.cancelledKeys = {};
+      state.selectedDocId = null;
+      state.perspectiveCnpj = '';
+      state.historyFilter = 'TODOS';
+      updateAfterDocChange();
+      showToast('Todas as notas foram removidas da sessão.', 'info');
+    }
+
+    async function handleFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+
+      const loadingBar = document.getElementById('fileLoadingBar');
+      const loadingText = document.getElementById('fileLoadingText');
+      if (loadingBar) loadingBar.classList.remove('hidden');
+
+      let okCount = 0;
+      let errCount = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (loadingText) {
+          loadingText.textContent = `Lendo ${i + 1} de ${files.length}: ${file.name}...`;
+        }
+        try {
+          const lowerName = file.name.toLowerCase();
+          if (lowerName.endsWith('.xml') || file.type.includes('xml')) {
+            const text = await file.text();
+            const doc = parseXmlDocument(text, file.name, 'XML');
+            addDocument(doc);
+            okCount++;
+          } else if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
+            const doc = await parsePdfFile(file);
+            addDocument(doc);
+            okCount++;
+          } else {
+            showToast(`Formato não suportado: "${file.name}". Envie arquivos .XML ou .PDF.`, 'error');
+            errCount++;
+          }
+        } catch (err) {
+          console.error(err);
+          showToast(err.message || `Erro ao processar "${file.name}".`, 'error');
+          errCount++;
+        }
+      }
+
+      if (loadingBar) loadingBar.classList.add('hidden');
+      if (okCount > 1 && errCount === 0) {
+        showToast(`${okCount} arquivos processados com sucesso!`, 'success');
+      } else if (okCount === 1 && errCount === 0) {
+        const current = state.documents.find((d) => d.id === state.selectedDocId);
+        if (current && !isDocInactive(current)) {
+          showToast(`Nota #${current.numero} analisada com sucesso!`, 'success');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 9. RENDERIZAÇÃO: BARRA DE NOTAS, ANÁLISE INDIVIDUAL E CONSOLIDADO
+    // =========================================================================
+    function renderDocStrip() {
+      const strip = document.getElementById('docStrip');
+      const pills = document.getElementById('docPills');
+      if (!strip || !pills) return;
+
+      if (state.documents.length === 0) {
+        strip.classList.add('hidden');
+        pills.innerHTML = '';
+        return;
+      }
+
+      strip.classList.remove('hidden');
+      pills.innerHTML = state.documents.map((doc) => {
+        const active = doc.id === state.selectedDocId;
+        const inactive = isDocInactive(doc);
+        const cls = classifyDirection(doc);
+        const dotColor = inactive
+          ? 'bg-rose-500'
+          : cls.direcao === 'ENTRADA'
+          ? 'bg-emerald-500'
+          : 'bg-blue-600';
+
+        return `
+          <div class="inline-flex items-center rounded-xl border transition-all ${
+            active
+              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+          }">
+            <button
+              type="button"
+              onclick="selectDocument('${doc.id}')"
+              class="px-3 py-1.5 text-xs font-bold flex items-center gap-2"
+            >
+              <span class="w-2 h-2 rounded-full ${dotColor}"></span>
+              <span class="${inactive ? 'line-through opacity-80' : ''}">${escapeHtml(doc.tipo)} #${escapeHtml(doc.numero)}</span>
+              ${inactive ? '<span class="text-[10px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 font-extrabold">CANC</span>' : ''}
+            </button>
+            <button
+              type="button"
+              onclick="removeDocument('${doc.id}')"
+              class="pr-2.5 pl-1 py-1.5 text-xs opacity-60 hover:opacity-100"
+              title="Remover nota"
+            >
+              ×
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderAnalysisPanel() {
+      const container = document.getElementById('analysisPanel');
+      if (!container) return;
+
+      const doc = state.documents.find((d) => d.id === state.selectedDocId);
+      if (!doc) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl border border-slate-200/90 p-10 text-center space-y-3 shadow-xs">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
+              <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <h2 class="text-base font-extrabold text-slate-800">Nenhuma nota fiscal carregada</h2>
+            <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+              Envie um ou mais arquivos <strong>XML</strong> (NF-e, NFC-e, CT-e, NFS-e ou Eventos de Cancelamento), suba um <strong>PDF fiscal</strong> ou consulte uma <strong>Chave de 44 dígitos</strong> acima para iniciar a análise.
+            </p>
+          </div>
+        `;
+        return;
+      }
+
+      const cls = classifyDirection(doc);
+      const statusMeta = getFiscalStatusMeta(doc);
+      const refCnpj = getActiveReferenceCnpj();
+
+      const filteredTaxes = state.activeTaxFilter === 'TODOS'
+        ? doc.impostos
+        : doc.impostos.filter((t) => t.categoria === state.activeTaxFilter);
+
+      const origemPill =
+        doc.origemLeitura === 'CHAVE_API'
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">API SEFAZ • XML Oficial</span>'
+          : doc.origemLeitura === 'CHAVE_DECODIFICADA'
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Chave Decodificada</span>'
+          : doc.origemLeitura === 'PDF_EXTRAIDO'
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">PDF Extraído (2D)</span>'
+          : doc.origemLeitura === 'PDF_IMAGEM'
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">PDF Sem Texto (Imagem)</span>'
+          : doc.origemLeitura === 'EVENTO_CANCELAMENTO'
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">Evento XML SEFAZ</span>'
+          : '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">XML 100% Preciso</span>';
+
+      const emitDigits = onlyDigits(doc.emitente.doc);
+      const destDigits = onlyDigits(doc.destinatario.doc);
+
+      container.innerHTML = `
+        <div class="space-y-5 animate-fade-in">
+
+          <!-- Cabeçalho do Documento -->
+          <div class="bg-white rounded-2xl border ${statusMeta ? 'border-rose-300' : 'border-slate-200/90'} shadow-xs p-5 space-y-4">
+            <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+              <div class="space-y-2 min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="inline-flex items-center px-3 py-1 rounded-xl text-xs font-extrabold border ${cls.badgeClass}">
+                    ${escapeHtml(cls.badgeText)}
+                  </span>
+                  <span class="inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                    ${escapeHtml(doc.modeloLabel)} • Nº ${escapeHtml(doc.numero)}
+                  </span>
+                  <span class="text-xs font-semibold text-slate-500">
+                    Emissão: <strong class="text-slate-800">${escapeHtml(fmtDate(doc.dataEmissao))}</strong>
+                  </span>
+                  ${origemPill}
+                  ${statusMeta ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold border ${statusMeta.pillClass}">✕ ${escapeHtml(statusMeta.pillLabel)}</span>` : ''}
+                  ${doc.simplesNacional ? '<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200">Simples Nacional</span>' : ''}
+                  ${cls.motivoDeteccao ? `<span class="inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200">${escapeHtml(cls.motivoDeteccao)}</span>` : ''}
+                </div>
+
+                <p class="text-sm font-semibold ${cls.accentText}">${escapeHtml(cls.resumoPapel)}</p>
+                <p class="text-xs text-slate-500">
+                  <strong>Natureza / Descrição:</strong> ${escapeHtml(doc.natOp)}
+                  ${doc.cfops && doc.cfops.length > 0 ? ` • <strong>CFOP:</strong> <span class="font-mono">${escapeHtml(doc.cfops.join(', '))}</span>` : ''}
+                </p>
+
+                ${statusMeta ? `
+                  <div class="mt-2 p-3.5 rounded-2xl border ${statusMeta.bannerClass} text-xs space-y-1">
+                    <div class="font-extrabold flex flex-wrap items-center gap-2">
+                      <span>${escapeHtml(statusMeta.title)}</span>
+                      ${doc.cStatCancelamento ? `<span class="px-2 py-0.5 rounded-lg bg-white/70 border border-current/20 font-mono text-[10px]">cStat ${escapeHtml(doc.cStatCancelamento)}</span>` : ''}
+                      ${doc.fonteCancelamento ? `<span class="px-2 py-0.5 rounded-lg bg-white/70 border border-current/20 text-[10px] font-semibold">${escapeHtml(doc.fonteCancelamento)}</span>` : ''}
+                    </div>
+                    <p class="leading-relaxed opacity-90">${escapeHtml(statusMeta.note)}</p>
+                    ${(doc.motivoCancelamento || doc.protocoloCancelamento || doc.dataCancelamento) ? `
+                      <div class="pt-1 text-[11px] flex flex-wrap gap-x-4 gap-y-1 opacity-85">
+                        ${doc.motivoCancelamento ? `<span><strong>Motivo:</strong> ${escapeHtml(doc.motivoCancelamento)}</span>` : ''}
+                        ${doc.protocoloCancelamento ? `<span><strong>Protocolo:</strong> <span class="font-mono">${escapeHtml(doc.protocoloCancelamento)}</span></span>` : ''}
+                        ${doc.dataCancelamento ? `<span><strong>Data do evento:</strong> ${escapeHtml(fmtDate(doc.dataCancelamento))}</span>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Ações do Documento -->
+              <div class="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onclick="openPdfModal('${doc.id}')"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-all"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                    </svg>
+                    <span>Ver / Baixar PDF (DANFE)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick="removeDocument('${doc.id}')"
+                    class="p-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-700 transition-all"
+                    title="Remover esta nota"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                  </button>
+                </div>
+
+                ${doc.chaveAcesso ? `
+                  <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-600 max-w-full">
+                    <span class="truncate max-w-[240px] sm:max-w-[310px]" title="${escapeHtml(fmtChave(doc.chaveAcesso))}">${escapeHtml(fmtChave(doc.chaveAcesso))}</span>
+                    <button
+                      type="button"
+                      onclick="copyChave('${escapeHtml(doc.chaveAcesso)}')"
+                      class="font-sans font-bold text-blue-600 hover:text-blue-800 shrink-0"
+                    >
+                      Copiar
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            <!-- Cards Emitente e Destinatário -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              <div class="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80 flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    ${doc.tipo === 'NFSE' ? 'Prestador (Emitente)' : 'Emitente'}
+                  </div>
+                  <div class="mt-0.5 text-sm font-bold text-slate-900 truncate">${escapeHtml(doc.emitente.nome)}</div>
+                  <div class="mt-0.5 text-xs text-slate-500 font-mono">
+                    ${escapeHtml(formatCnpjCpf(doc.emitente.doc))}
+                    ${doc.emitente.municipio || doc.emitente.uf ? ` • ${escapeHtml([doc.emitente.municipio, doc.emitente.uf].filter(Boolean).join(' / '))}` : ''}
+                  </div>
+                </div>
+                ${emitDigits && (emitDigits.length === 14 || emitDigits.length === 11) ? `
+                  <button
+                    type="button"
+                    onclick="setPerspectiveCnpj('${emitDigits}')"
+                    class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                      refCnpj === emitDigits
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-blue-700 border-blue-200 hover:bg-blue-50'
+                    }"
+                  >
+                    ${refCnpj === emitDigits ? 'Visão Atual' : 'Ver como SAÍDA'}
+                  </button>
+                ` : ''}
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80 flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    ${doc.tipo === 'NFSE' || doc.tipo === 'CTE' ? 'Tomador (Destinatário)' : 'Destinatário'}
+                  </div>
+                  <div class="mt-0.5 text-sm font-bold text-slate-900 truncate">${escapeHtml(doc.destinatario.nome)}</div>
+                  <div class="mt-0.5 text-xs text-slate-500 font-mono">
+                    ${escapeHtml(formatCnpjCpf(doc.destinatario.doc))}
+                    ${doc.destinatario.municipio || doc.destinatario.uf ? ` • ${escapeHtml([doc.destinatario.municipio, doc.destinatario.uf].filter(Boolean).join(' / '))}` : ''}
+                  </div>
+                </div>
+                ${destDigits && (destDigits.length === 14 || destDigits.length === 11) ? `
+                  <button
+                    type="button"
+                    onclick="setPerspectiveCnpj('${destDigits}')"
+                    class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                      refCnpj === destDigits
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                    }"
+                  >
+                    ${refCnpj === destDigits ? 'Visão Atual' : 'Ver como ENTRADA'}
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 Cards de Resumo Financeiro e Tributário -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 ${statusMeta ? 'opacity-75' : ''}">
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Valor Total da Nota</div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono ${statusMeta ? 'text-slate-500 line-through' : 'text-slate-900'}">${fmtBRL(doc.valorBruto)}</div>
+              <div class="mt-1 text-xs text-slate-500">
+                ${doc.valorProdutos > 0 && doc.valorProdutos !== doc.valorBruto ? `Produtos/Serviços: ${fmtBRL(doc.valorProdutos)}` : 'Valor bruto fiscal do documento'}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Valor Líquido (Caixa)</div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono ${statusMeta ? 'text-slate-500 line-through' : 'text-emerald-700'}">${fmtBRL(doc.valorLiquido)}</div>
+              <div class="mt-1 text-xs text-slate-500">
+                ${doc.totalRetido > 0 ? `Após ${fmtBRL(doc.totalRetido)} retido na fonte` : 'Sem descontos de retenção na fonte'}
+              </div>
+            </div>
+
+            <div class="bg-gradient-to-br from-blue-50 to-indigo-50/70 rounded-2xl border border-blue-200 p-5 shadow-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-blue-700">Impostos Destacados</span>
+                <span class="px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[11px] font-mono font-extrabold">
+                  ${fmtPct(doc.cargaEfetiva)}
+                </span>
+              </div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono ${statusMeta ? 'text-slate-500 line-through' : 'text-blue-900'}">${fmtBRL(doc.totalImpostos)}</div>
+              <div class="mt-1 text-xs font-semibold text-blue-700">
+                Carga efetiva: <strong>${fmtPct(doc.cargaEfetiva)}</strong> sobre a nota
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-1.5">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Efeito no Caixa</div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-600">Embutido no preço:</span>
+                <span class="font-mono font-bold text-blue-700">${fmtBRL(doc.totalEmbutido)}</span>
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-600">Somado por fora:</span>
+                <span class="font-mono font-bold text-amber-700">${fmtBRL(doc.totalPorFora)}</span>
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-600">Retido na fonte:</span>
+                <span class="font-mono font-bold text-rose-700">${fmtBRL(doc.totalRetido)}</span>
+              </div>
+              ${doc.totalReforma > 0 ? `
+                <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                  <span class="text-purple-700 font-semibold">Reforma 2026 (IBS/CBS):</span>
+                  <span class="font-mono font-bold text-purple-700">${fmtBRL(doc.totalReforma)}</span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+
+          <!-- Detalhamento Imposto a Imposto -->
+          <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">Raio-X dos Tributos (${doc.impostos.length})</h3>
+                <p class="text-xs text-slate-500">Clique em qualquer imposto para entender o cálculo, base e efeito prático.</p>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${[
+                  { id: 'TODOS', label: 'Todos' },
+                  { id: 'EMBUTIDO', label: 'Embutidos' },
+                  { id: 'POR_FORA', label: 'Por Fora' },
+                  { id: 'RETIDO', label: 'Retidos' },
+                  { id: 'REFORMA', label: 'Reforma 2026' }
+                ].map((f) => `
+                  <button
+                    type="button"
+                    onclick="setTaxFilter('${f.id}')"
+                    class="px-3 py-1 rounded-xl text-xs font-bold border transition-all ${
+                      state.activeTaxFilter === f.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }"
+                  >
+                    ${escapeHtml(f.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="p-5">
+              ${filteredTaxes.length > 0 ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  ${filteredTaxes.map((t) => {
+                    const cat = CATEGORY_META[t.categoria] || CATEGORY_META.EMBUTIDO;
+                    const expanded = Boolean(state.expandedTaxes[t.key]);
+                    const barWidth = Math.min(100, Math.max(4, t.pctSobreNota * 2.5));
+                    return `
+                      <div class="rounded-xl border border-slate-200 hover:border-slate-300 transition-all overflow-hidden">
+                        <button
+                          type="button"
+                          onclick="toggleTaxCard('${t.key}')"
+                          class="w-full p-4 text-left flex items-start justify-between gap-3 hover:bg-slate-50/70"
+                        >
+                          <div class="min-w-0 flex-1 space-y-1.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="text-sm font-extrabold text-slate-900">${escapeHtml(t.sigla)}</span>
+                              <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold border ${cat.pillClass}">${escapeHtml(cat.label)}</span>
+                              <span class="text-[10px] font-semibold text-slate-400">${escapeHtml(t.esfera)}</span>
+                            </div>
+                            <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                              <div class="h-full rounded-full ${cat.barClass}" style="width: ${barWidth.toFixed(1)}%"></div>
+                            </div>
+                          </div>
+                          <div class="text-right shrink-0">
+                            <div class="text-base font-extrabold font-mono text-slate-900">${fmtBRL(t.valor)}</div>
+                            <div class="mt-0.5 flex items-center justify-end gap-1.5 flex-wrap">
+                              ${t.aliquota ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-mono font-bold">Alíq. ${fmtPct(t.aliquota)}</span>` : ''}
+                              <span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-mono font-extrabold">
+                                ${doc.valorBruto > 0 ? `${fmtPct(t.pctSobreNota)} da nota` : 'Total não lido'}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                        ${expanded ? `
+                          <div class="px-4 pb-4 pt-2 border-t border-slate-100 bg-slate-50/60 text-xs text-slate-600 space-y-1.5">
+                            <div class="font-bold text-slate-800">${escapeHtml(t.nome)}</div>
+                            <p class="leading-relaxed">${escapeHtml(t.explicacao)}</p>
+                            ${t.base > 0 ? `<div class="text-[11px] font-mono text-slate-500">Base de cálculo: <strong>${fmtBRL(t.base)}</strong></div>` : ''}
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <div class="text-center py-8 text-xs text-slate-500 space-y-1">
+                  <p class="font-semibold text-slate-700">Nenhum imposto destacado nesta categoria.</p>
+                  ${doc.tributosAprox > 0 ? `<p>Tributos aproximados (Lei da Transparência / IBPT): <strong>${fmtBRL(doc.tributosAprox)}</strong>${doc.valorBruto > 0 ? ` (${fmtPct((doc.tributosAprox / doc.valorBruto) * 100)} da nota)` : ''}.</p>` : ''}
+                  ${doc.simplesNacional ? `<p>Emitente optante pelo <strong>Simples Nacional</strong> — os tributos costumam ser recolhidos de forma unificada via DAS.</p>` : ''}
+                </div>
+              `}
+            </div>
+          </div>
+
+          <!-- Tabela de Itens / Produtos (quando disponível no XML) -->
+          ${doc.itens && doc.itens.length > 0 ? `
+            <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onclick="toggleItemsTable()"
+                class="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-slate-50 transition-all"
+              >
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">Itens / Serviços da Nota (${doc.itens.length})</h3>
+                  <p class="text-xs text-slate-500">Clique para ${state.showItemsTable ? 'ocultar' : 'expandir'} NCM, CFOP, quantidades e valores por item.</p>
+                </div>
+                <span class="px-3 py-1 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">
+                  ${state.showItemsTable ? 'Ocultar' : 'Ver Itens'}
+                </span>
+              </button>
+              ${state.showItemsTable ? `
+                <div class="overflow-x-auto border-t border-slate-100">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold">
+                      <tr>
+                        <th class="px-4 py-3">Cód.</th>
+                        <th class="px-4 py-3">Descrição</th>
+                        <th class="px-4 py-3">NCM</th>
+                        <th class="px-4 py-3">CFOP</th>
+                        <th class="px-4 py-3 text-right">Qtd.</th>
+                        <th class="px-4 py-3 text-right">Valor Total</th>
+                        <th class="px-4 py-3 text-right">Impostos Item</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${doc.itens.map((it) => `
+                        <tr class="hover:bg-slate-50/70">
+                          <td class="px-4 py-2.5 font-mono text-slate-500">${escapeHtml(it.codigo)}</td>
+                          <td class="px-4 py-2.5 font-medium text-slate-900 max-w-sm">${escapeHtml(it.descricao)}</td>
+                          <td class="px-4 py-2.5 font-mono text-slate-600">${escapeHtml(it.ncm)}</td>
+                          <td class="px-4 py-2.5 font-mono font-bold text-slate-700">${escapeHtml(it.cfop)}</td>
+                          <td class="px-4 py-2.5 text-right font-mono text-slate-600">${it.qtd.toLocaleString('pt-BR')} ${escapeHtml(it.un)}</td>
+                          <td class="px-4 py-2.5 text-right font-mono font-bold text-slate-900">${fmtBRL(it.vProd)}</td>
+                          <td class="px-4 py-2.5 text-right font-mono text-blue-700">${fmtBRL(it.tributosItem)}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderConsolidatedPanel() {
+      const container = document.getElementById('consolidatedPanel');
+      if (!container) return;
+
+      const allDocs = state.documents;
+      if (allDocs.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl border border-slate-200/90 p-10 text-center space-y-3 shadow-xs">
+            <h2 class="text-base font-extrabold text-slate-800">Painel Consolidado vazio</h2>
+            <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              Envie notas fiscais na aba <strong>Analisar Nota</strong> para ver a soma automática de Saídas, Entradas, Balanço Tributário, Cancelamentos excluídos e exportar para Excel (.CSV).
+            </p>
+            <button type="button" onclick="switchMainView('analyze')" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+              Ir para Analisar Nota
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const activeDocs = allDocs.filter((d) => !isDocInactive(d));
+      const inactiveDocs = allDocs.filter((d) => isDocInactive(d));
+      const countCanceladas = inactiveDocs.length;
+
+      let countSaidas = 0;
+      let countEntradas = 0;
+      let totalSaidasVal = 0;
+      let totalSaidasImp = 0;
+      let totalEntradasVal = 0;
+      let totalEntradasImp = 0;
+      const taxAgg = {};
+
+      activeDocs.forEach((doc) => {
+        const cls = classifyDirection(doc);
+        if (cls.direcao === 'SAIDA') {
+          countSaidas++;
+          totalSaidasVal += doc.valorBruto;
+          totalSaidasImp += doc.totalImpostos;
+        } else {
+          countEntradas++;
+          totalEntradasVal += doc.valorBruto;
+          totalEntradasImp += doc.totalImpostos;
+        }
+
+        doc.impostos.forEach((t) => {
+          if (!taxAgg[t.key]) {
+            taxAgg[t.key] = {
+              key: t.key,
+              sigla: t.sigla,
+              categoria: t.categoria,
+              saidas: 0,
+              entradas: 0,
+              total: 0
+            };
+          }
+          taxAgg[t.key].total += t.valor;
+          if (cls.direcao === 'SAIDA') taxAgg[t.key].saidas += t.valor;
+          else taxAgg[t.key].entradas += t.valor;
+        });
+      });
+
+      const totalGeralValor = totalSaidasVal + totalEntradasVal;
+      const totalGeralImp = totalSaidasImp + totalEntradasImp;
+      const cargaMedia = totalGeralValor > 0 ? (totalGeralImp / totalGeralValor) * 100 : 0;
+      const saldoTributario = totalSaidasImp - totalEntradasImp;
+      const aggList = Object.values(taxAgg).sort((a, b) => b.total - a.total);
+      const maxTaxTotal = aggList.length > 0 ? aggList[0].total : 1;
+      const refCnpj = getActiveReferenceCnpj();
+
+      const filteredHistory =
+        state.historyFilter === 'TODOS'
+          ? allDocs
+          : state.historyFilter === 'CANCELADA'
+          ? inactiveDocs
+          : allDocs.filter((doc) => !isDocInactive(doc) && classifyDirection(doc).direcao === state.historyFilter);
+
+      container.innerHTML = `
+        <div class="space-y-6 animate-fade-in">
+          <!-- Cabeçalho Consolidado -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-extrabold text-slate-900">Visão Consolidada do Lote</h2>
+              <p class="text-xs text-slate-500">
+                ${refCnpj ? `Empresa reconhecida automaticamente: <strong class="font-mono text-slate-800">${escapeHtml(formatCnpjCpf(refCnpj))}</strong>` : 'Soma consolidada das notas ativas carregadas na sessão.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onclick="exportConsolidatedCsv()"
+              class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all self-start sm:self-auto"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              <span>Exportar Excel (.CSV)</span>
+            </button>
+          </div>
+
+          ${activeDocs.length === 0 ? `
+            <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm">
+              <strong>Todas as ${allDocs.length} notas carregadas estão Canceladas/Denegadas.</strong>
+              Nenhum valor ou imposto foi somado aos totais financeiros para evitar distorção na apuração.
+            </div>
+          ` : ''}
+
+          <!-- KPIs Consolidados -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Notas Ativas</div>
+              <div class="mt-1.5 text-2xl font-extrabold text-slate-900">${activeDocs.length}</div>
+              <div class="mt-1 text-xs flex flex-wrap gap-2">
+                <span class="text-blue-700 font-semibold">${countSaidas} saída(s)</span>
+                <span class="text-slate-300">•</span>
+                <span class="text-emerald-700 font-semibold">${countEntradas} entrada(s)</span>
+                ${countCanceladas > 0 ? `<span class="text-rose-600 font-semibold">• ${countCanceladas} canc.</span>` : ''}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Volume Total (Ativas)</div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono text-slate-900">${fmtBRL(totalGeralValor)}</div>
+              <div class="mt-1 text-xs text-slate-500">
+                Saídas: ${fmtBRL(totalSaidasVal)} • Entradas: ${fmtBRL(totalEntradasVal)}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total de Impostos</div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono text-blue-700">${fmtBRL(totalGeralImp)}</div>
+              <div class="mt-1 text-xs text-slate-500">Carga tributária média: <strong>${fmtPct(cargaMedia)}</strong></div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Balanço Tributário (Saídas − Entradas)</div>
+              <div class="mt-1.5 text-2xl font-extrabold font-mono ${saldoTributario >= 0 ? 'text-indigo-700' : 'text-emerald-700'}">
+                ${saldoTributario >= 0 ? '+' : ''}${fmtBRL(saldoTributario)}
+              </div>
+              <div class="mt-1 text-xs text-slate-500">
+                Imp. Saídas: ${fmtBRL(totalSaidasImp)} • Entradas: ${fmtBRL(totalEntradasImp)}
+              </div>
+            </div>
+          </div>
+
+          <!-- Gráfico de Distribuição por Imposto -->
+          ${aggList.length > 0 ? `
+            <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+              <h3 class="text-sm font-extrabold text-slate-900">Distribuição de Tributos nas Notas Ativas</h3>
+              <div class="space-y-3">
+                ${aggList.map((item) => {
+                  const cat = CATEGORY_META[item.categoria] || CATEGORY_META.EMBUTIDO;
+                  const pctBar = Math.max(3, (item.total / maxTaxTotal) * 100);
+                  const pctTotal = totalGeralImp > 0 ? (item.total / totalGeralImp) * 100 : 0;
+                  return `
+                    <div class="space-y-1">
+                      <div class="flex items-center justify-between text-xs gap-2">
+                        <div class="flex items-center gap-2">
+                          <span class="font-extrabold text-slate-800">${escapeHtml(item.sigla)}</span>
+                          <span class="text-[10px] px-2 py-0.5 rounded-md border ${cat.pillClass} font-bold">${escapeHtml(cat.label)}</span>
+                        </div>
+                        <div class="font-mono text-right">
+                          <span class="font-extrabold text-slate-900">${fmtBRL(item.total)}</span>
+                          <span class="text-slate-400 ml-1">(${fmtPct(pctTotal)})</span>
+                        </div>
+                      </div>
+                      <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full ${cat.barClass}" style="width: ${pctBar.toFixed(1)}%"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Tabela Histórico -->
+          <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            ${countCanceladas > 0 ? `
+              <div class="px-5 py-3 bg-rose-50 border-b border-rose-200 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2">
+                <span><strong>${countCanceladas} ${countCanceladas === 1 ? 'documento cancelado/denegado' : 'documentos cancelados/denegados'}</strong> — os valores e impostos ${countCanceladas === 1 ? 'desta nota' : 'destas notas'} foram automaticamente excluídos dos totais e gráficos acima.</span>
+                <button type="button" onclick="setHistoryFilter('CANCELADA')" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold text-[11px]">Ver canceladas</button>
+              </div>
+            ` : ''}
+
+            <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 class="text-sm font-extrabold text-slate-900">Histórico de Notas Analisadas</h3>
+              <div class="flex flex-wrap gap-1.5">
+                ${[
+                  { id: 'TODOS', label: `Todas (${allDocs.length})` },
+                  { id: 'SAIDA', label: `Saídas (${countSaidas})` },
+                  { id: 'ENTRADA', label: `Entradas (${countEntradas})` },
+                  ...(countCanceladas > 0 ? [{ id: 'CANCELADA', label: `Canceladas (${countCanceladas})` }] : [])
+                ].map((f) => `
+                  <button
+                    type="button"
+                    onclick="setHistoryFilter('${f.id}')"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+                      state.historyFilter === f.id
+                        ? (f.id === 'CANCELADA' ? 'bg-rose-700 text-white border-rose-700' : 'bg-slate-900 text-white border-slate-900')
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }"
+                  >
+                    ${escapeHtml(f.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold">
+                  <tr>
+                    <th class="px-4 py-3">Direção / Status</th>
+                    <th class="px-4 py-3">Nota</th>
+                    <th class="px-4 py-3">Emitente / Destinatário</th>
+                    <th class="px-4 py-3 text-right">Valor Bruto</th>
+                    <th class="px-4 py-3 text-right">Impostos (R$)</th>
+                    <th class="px-4 py-3 text-right">Carga (%)</th>
+                    <th class="px-4 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${filteredHistory.length > 0 ? filteredHistory.map((doc) => {
+                    const cls = classifyDirection(doc);
+                    const statusMeta = getFiscalStatusMeta(doc);
+                    const inactive = Boolean(statusMeta);
+                    return `
+                      <tr class="${inactive ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50/70'}">
+                        <td class="px-4 py-3">
+                          <div class="flex flex-wrap gap-1">
+                            ${inactive ? `
+                              <span class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold border ${statusMeta.pillClass}">
+                                ${escapeHtml(statusMeta.pillLabel)}
+                              </span>
+                            ` : ''}
+                            <span class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold border ${cls.badgeClass} ${inactive ? 'opacity-70' : ''}">
+                              ${escapeHtml(cls.direcao)}
+                            </span>
+                          </div>
+                        </td>
+                        <td class="px-4 py-3">
+                          <div class="font-bold ${inactive ? 'text-slate-500 line-through' : 'text-slate-900'}">${escapeHtml(doc.tipo)} #${escapeHtml(doc.numero)}</div>
+                          <div class="text-[11px] text-slate-500">${escapeHtml(fmtDate(doc.dataEmissao))}</div>
+                        </td>
+                        <td class="px-4 py-3 max-w-xs">
+                          <div class="truncate ${inactive ? 'text-slate-500' : 'text-slate-800'} font-medium">${escapeHtml(doc.emitente.nome)}</div>
+                          <div class="truncate text-[11px] text-slate-500">→ ${escapeHtml(doc.destinatario.nome)}</div>
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono font-semibold ${inactive ? 'text-slate-400 line-through' : 'text-slate-900'}">
+                          ${fmtBRL(doc.valorBruto)}
+                          ${inactive ? '<div class="text-[10px] font-sans no-underline text-rose-600 font-semibold">Desconsiderada</div>' : ''}
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono font-bold ${inactive ? 'text-slate-400 line-through' : 'text-blue-700'}">${fmtBRL(doc.totalImpostos)}</td>
+                        <td class="px-4 py-3 text-right font-mono ${inactive ? 'text-slate-400 line-through' : 'text-slate-700'}">${fmtPct(doc.cargaEfetiva)}</td>
+                        <td class="px-4 py-3 text-right whitespace-nowrap">
+                          <button type="button" onclick="selectDocument('${doc.id}')" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold mr-1">
+                            Abrir
+                          </button>
+                          <button type="button" onclick="openPdfModal('${doc.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">
+                            PDF
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('') : `
+                    <tr>
+                      <td colspan="7" class="px-4 py-8 text-center text-slate-500">
+                        Nenhuma nota encontrada para o filtro selecionado.
+                      </td>
+                    </tr>
+                  `}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 10. VISUALIZADOR / GERADOR DE PDF (DANFE COM CÓDIGO DE BARRAS SVG)
+    // =========================================================================
+    function generateBarcodeSvg(chave44) {
+      const digits = onlyDigits(chave44);
+      if (digits.length !== 44) return '';
+      let x = 8;
+      const rects = [];
+      for (let i = 0; i < digits.length; i++) {
+        const d = parseInt(digits[i], 10);
+        const w1 = (d % 3) + 1;
+        const g1 = ((d >> 1) % 2) + 1;
+        const w2 = ((d + 1) % 2) + 1;
+        rects.push(`<rect x="${x}" y="4" width="${w1}" height="40" fill="#0f172a"/>`);
+        x += w1 + g1;
+        rects.push(`<rect x="${x}" y="4" width="${w2}" height="40" fill="#0f172a"/>`);
+        x += w2 + 2;
+      }
+      return `<svg viewBox="0 0 ${x + 8} 48" class="w-full h-12" preserveAspectRatio="none">${rects.join('')}</svg>`;
+    }
+
+    function openPdfModal(docId) {
+      const doc = state.documents.find((d) => d.id === docId);
+      if (!doc) return;
+
+      const modal = document.getElementById('pdfModal');
+      const title = document.getElementById('pdfModalTitle');
+      const subtitle = document.getElementById('pdfModalSubtitle');
+      const body = document.getElementById('pdfModalBody');
+      const btnPrint = document.getElementById('btnPrintDanfe');
+      const btnDownload = document.getElementById('btnDownloadNativePdf');
+
+      title.textContent = `${doc.modeloLabel} — Nº ${doc.numero}`;
+      subtitle.textContent = doc.chaveAcesso ? `Chave: ${fmtChave(doc.chaveAcesso)}` : doc.fileName;
+
+      if (doc.pdfUrl && isSafePdfUrl(doc.pdfUrl)) {
+        btnPrint.classList.add('hidden');
+        btnDownload.classList.remove('hidden');
+        btnDownload.href = doc.pdfUrl;
+        btnDownload.download = `${doc.tipo}_${doc.numero}.pdf`;
+        body.innerHTML = `
+          <iframe src="${escapeHtml(doc.pdfUrl)}" class="w-full h-[74vh] rounded-xl border border-slate-300 bg-white"></iframe>
+        `;
+      } else {
+        btnPrint.classList.remove('hidden');
+        btnDownload.classList.add('hidden');
+        const cls = classifyDirection(doc);
+        const statusMeta = getFiscalStatusMeta(doc);
+
+        body.innerHTML = `
+          <div id="danfePrintArea" class="bg-white rounded-xl border border-slate-300 shadow-sm p-6 max-w-4xl mx-auto space-y-5 text-slate-900">
+            ${statusMeta ? `
+              <div class="p-3 rounded-lg border-2 border-rose-500 bg-rose-50 text-center text-rose-800 font-extrabold text-sm tracking-wide">
+                DOCUMENTO SEM VALOR FISCAL — ${escapeHtml(statusMeta.pillLabel)}
+                ${doc.protocoloCancelamento ? ` • PROTOCOLO: ${escapeHtml(doc.protocoloCancelamento)}` : ''}
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 border-b-2 border-slate-900 pb-4">
+              <div class="md:col-span-5">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Emitente</div>
+                <div class="text-sm font-extrabold">${escapeHtml(doc.emitente.nome)}</div>
+                <div class="text-xs font-mono text-slate-700 mt-0.5">CNPJ/CPF: ${escapeHtml(formatCnpjCpf(doc.emitente.doc))}</div>
+                <div class="text-xs text-slate-600">${escapeHtml([doc.emitente.municipio, doc.emitente.uf].filter(Boolean).join(' / '))}</div>
+              </div>
+              <div class="md:col-span-3 md:border-x border-slate-300 md:px-3 text-center flex flex-col justify-center">
+                <div class="text-lg font-extrabold tracking-tight">DANFE</div>
+                <div class="text-[10px] font-semibold uppercase text-slate-600">${escapeHtml(doc.tipo)} • ${escapeHtml(cls.direcao)}</div>
+                <div class="text-xs font-mono font-bold mt-1">Nº ${escapeHtml(doc.numero)} • Série ${escapeHtml(doc.serie)}</div>
+                <div class="text-[11px] text-slate-600">Emissão: ${escapeHtml(fmtDate(doc.dataEmissao))}</div>
+              </div>
+              <div class="md:col-span-4 flex flex-col justify-center">
+                ${doc.chaveAcesso ? generateBarcodeSvg(doc.chaveAcesso) : '<div class="text-xs text-slate-400 text-center">Sem chave de 44 dígitos</div>'}
+                <div class="text-[9px] font-mono text-center text-slate-700 mt-1 break-all">${escapeHtml(fmtChave(doc.chaveAcesso))}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-300 rounded-lg p-3">
+              <div>
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Destinatário / Tomador</span>
+                <strong>${escapeHtml(doc.destinatario.nome)}</strong>
+                <div class="font-mono text-slate-700">${escapeHtml(formatCnpjCpf(doc.destinatario.doc))}</div>
+              </div>
+              <div>
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Natureza da Operação</span>
+                <div>${escapeHtml(doc.natOp)}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div class="border border-slate-300 rounded-lg p-2.5">
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Valor Total</span>
+                <span class="text-sm font-extrabold font-mono">${fmtBRL(doc.valorBruto)}</span>
+              </div>
+              <div class="border border-slate-300 rounded-lg p-2.5">
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Valor Líquido</span>
+                <span class="text-sm font-extrabold font-mono">${fmtBRL(doc.valorLiquido)}</span>
+              </div>
+              <div class="border border-slate-300 rounded-lg p-2.5">
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Impostos Totais</span>
+                <span class="text-sm font-extrabold font-mono">${fmtBRL(doc.totalImpostos)}</span>
+              </div>
+              <div class="border border-slate-300 rounded-lg p-2.5">
+                <span class="text-[10px] font-bold uppercase text-slate-500 block">Carga Efetiva</span>
+                <span class="text-sm font-extrabold font-mono">${fmtPct(doc.cargaEfetiva)}</span>
+              </div>
+            </div>
+
+            ${doc.impostos.length > 0 ? `
+              <div>
+                <div class="text-[11px] font-extrabold uppercase text-slate-700 mb-1.5">Resumo dos Tributos</div>
+                <table class="w-full text-xs border-collapse border border-slate-300">
+                  <thead class="bg-slate-100">
+                    <tr>
+                      <th class="border border-slate-300 px-2.5 py-1.5 text-left">Imposto</th>
+                      <th class="border border-slate-300 px-2.5 py-1.5 text-left">Categoria</th>
+                      <th class="border border-slate-300 px-2.5 py-1.5 text-right">Valor (R$)</th>
+                      <th class="border border-slate-300 px-2.5 py-1.5 text-right">% Nota</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${doc.impostos.map((t) => `
+                      <tr>
+                        <td class="border border-slate-300 px-2.5 py-1.5 font-bold">${escapeHtml(t.sigla)}</td>
+                        <td class="border border-slate-300 px-2.5 py-1.5">${escapeHtml((CATEGORY_META[t.categoria] || CATEGORY_META.EMBUTIDO).label)}</td>
+                        <td class="border border-slate-300 px-2.5 py-1.5 text-right font-mono">${fmtBRL(t.valor)}</td>
+                        <td class="border border-slate-300 px-2.5 py-1.5 text-right font-mono">${fmtPct(t.pctSobreNota)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : ''}
+
+            ${doc.itens.length > 0 ? `
+              <div>
+                <div class="text-[11px] font-extrabold uppercase text-slate-700 mb-1.5">Itens / Serviços (${doc.itens.length})</div>
+                <table class="w-full text-[11px] border-collapse border border-slate-300">
+                  <thead class="bg-slate-100">
+                    <tr>
+                      <th class="border border-slate-300 px-2 py-1 text-left">Descrição</th>
+                      <th class="border border-slate-300 px-2 py-1 text-center">NCM</th>
+                      <th class="border border-slate-300 px-2 py-1 text-center">CFOP</th>
+                      <th class="border border-slate-300 px-2 py-1 text-right">Qtd</th>
+                      <th class="border border-slate-300 px-2 py-1 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${doc.itens.map((it) => `
+                      <tr>
+                        <td class="border border-slate-300 px-2 py-1">${escapeHtml(it.descricao)}</td>
+                        <td class="border border-slate-300 px-2 py-1 text-center font-mono">${escapeHtml(it.ncm)}</td>
+                        <td class="border border-slate-300 px-2 py-1 text-center font-mono">${escapeHtml(it.cfop)}</td>
+                        <td class="border border-slate-300 px-2 py-1 text-right font-mono">${it.qtd} ${escapeHtml(it.un)}</td>
+                        <td class="border border-slate-300 px-2 py-1 text-right font-mono font-bold">${fmtBRL(it.vProd)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      modal.classList.remove('hidden');
+    }
+
+    function closePdfModal() {
+      const modal = document.getElementById('pdfModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 11. EXPORTAÇÃO EXCEL (.CSV PT-BR) E CONFIGURAÇÃO API SEFAZ
+    // =========================================================================
+    function exportConsolidatedCsv() {
+      if (state.documents.length === 0) return;
+
+      const sep = ';';
+      const csvCell = (val) => `"${String(val == null ? '' : val).replace(/"/g, '""')}"`;
+      const csvNum = (n) => (Number(n) || 0).toFixed(2).replace('.', ',');
+
+      const header = [
+        'Status Fiscal',
+        'Direcao',
+        'Tipo',
+        'Numero',
+        'Emissao',
+        'Emitente',
+        'CNPJ Emitente',
+        'Destinatario',
+        'CNPJ Destinatario',
+        'Chave 44 Digitos',
+        'Valor Bruto (R$)',
+        'Valor Liquido (R$)',
+        'Impostos Destacados (R$)',
+        'Carga Efetiva (%)',
+        'Embutido (R$)',
+        'Por Fora (R$)',
+        'Retido (R$)',
+        'Reforma 2026 IBS/CBS (R$)',
+        'Considerada nos Totais'
+      ];
+
+      const rows = [header.map(csvCell).join(sep)];
+
+      state.documents.forEach((doc) => {
+        const cls = classifyDirection(doc);
+        const inactive = isDocInactive(doc);
+        rows.push([
+          doc.situacaoFiscal || 'AUTORIZADA',
+          cls.direcao,
+          doc.tipo,
+          doc.numero,
+          fmtDate(doc.dataEmissao),
+          doc.emitente.nome,
+          formatCnpjCpf(doc.emitente.doc),
+          doc.destinatario.nome,
+          formatCnpjCpf(doc.destinatario.doc),
+          doc.chaveAcesso ? `'${doc.chaveAcesso}` : '',
+          csvNum(doc.valorBruto),
+          csvNum(doc.valorLiquido),
+          csvNum(doc.totalImpostos),
+          csvNum(doc.cargaEfetiva),
+          csvNum(doc.totalEmbutido),
+          csvNum(doc.totalPorFora),
+          csvNum(doc.totalRetido),
+          csvNum(doc.totalReforma),
+          inactive ? 'NAO (Cancelada/Denegada)' : 'SIM'
+        ].map(csvCell).join(sep));
+      });
+
+      const bom = '\uFEFF';
+      const blob = new Blob([bom + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `raio_x_fiscal_consolidado_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Planilha CSV (padrão Excel PT-BR) exportada com sucesso!', 'success');
+    }
+
+    function openSefazModal() {
+      const modal = document.getElementById('sefazModal');
+      document.getElementById('sefazEndpointInput').value = state.sefazConfig.endpointUrl || '';
+      document.getElementById('sefazHeaderInput').value = state.sefazConfig.headerName || 'Authorization';
+      document.getElementById('sefazTokenInput').value = state.sefazConfig.token || '';
+      const resBox = document.getElementById('sefazTestResult');
+      if (resBox) resBox.classList.add('hidden');
+      modal.classList.remove('hidden');
+    }
+
+    function closeSefazModal() {
+      document.getElementById('sefazModal').classList.add('hidden');
+    }
+
+    function updateSefazButtonUI() {
+      const dot = document.getElementById('sefazDot');
+      const label = document.getElementById('sefazBtnLabel');
+      const connected = Boolean(state.sefazConfig.endpointUrl);
+      if (dot) {
+        dot.className = `w-2.5 h-2.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-400'}`;
+      }
+      if (label) {
+        label.textContent = connected ? 'SEFAZ Conectada' : 'API SEFAZ';
+      }
+    }
+
+    function saveSefazConfig() {
+      const endpoint = (document.getElementById('sefazEndpointInput').value || '').trim();
+      const headerName = (document.getElementById('sefazHeaderInput').value || 'Authorization').trim();
+      const token = (document.getElementById('sefazTokenInput').value || '').trim();
+
+      if (endpoint && !endpoint.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(endpoint)) {
+        showToast('Use uma URL HTTPS segura para o proxy da API SEFAZ.', 'error');
+        return;
+      }
+
+      state.sefazConfig = { endpointUrl: endpoint, headerName, token };
+      try {
+        sessionStorage.setItem('raiox_sefaz_cfg', JSON.stringify(state.sefazConfig));
+      } catch (_) {}
+
+      updateSefazButtonUI();
+      closeSefazModal();
+      showToast(endpoint ? 'API SEFAZ salva com segurança nesta sessão!' : 'Configuração limpa.', 'success');
+    }
+
+    function disconnectSefaz() {
+      state.sefazConfig = { endpointUrl: '', headerName: 'Authorization', token: '' };
+      try { sessionStorage.removeItem('raiox_sefaz_cfg'); } catch (_) {}
+      updateSefazButtonUI();
+      closeSefazModal();
+      showToast('API SEFAZ desconectada.', 'info');
+    }
+
+    async function testSefazConnection() {
+      const endpoint = (document.getElementById('sefazEndpointInput').value || '').trim();
+      const resBox = document.getElementById('sefazTestResult');
+      if (!endpoint) {
+        resBox.className = 'p-3 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200';
+        resBox.textContent = 'Informe a URL do endpoint HTTPS antes de testar.';
+        return;
+      }
+
+      resBox.className = 'p-3 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200';
+      resBox.textContent = 'Testando conexão com /health...';
+
+      try {
+        const u = new URL(endpoint.replace(/\{chave\}/g, '0'.repeat(44)));
+        const healthUrl = `${u.origin}/health`;
+        const resp = await fetchWithTimeout(healthUrl, { method: 'GET' }, 8000);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+        resBox.className = 'p-3 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200';
+        resBox.textContent = `Conexão OK! Proxy online (${json.provider || 'SEFAZ'}).`;
+      } catch (err) {
+        resBox.className = 'p-3 rounded-xl text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200';
+        resBox.textContent = `Falha ao conectar: ${err.message}`;
+      }
+    }
+
+    // =========================================================================
+    // 12. CONTROLES DE INTERFACE E INICIALIZAÇÃO
+    // =========================================================================
+    function switchMainView(view) {
+      state.mainView = view;
+      const vAnalyze = document.getElementById('viewAnalyze');
+      const vConsol = document.getElementById('viewConsolidated');
+      const tabA = document.getElementById('tabAnalyze');
+      const tabC = document.getElementById('tabConsolidated');
+
+      if (view === 'consolidated') {
+        vAnalyze.classList.add('hidden');
+        vConsol.classList.remove('hidden');
+        tabC.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-blue-700 shadow-xs flex items-center gap-1.5';
+        tabA.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900';
+        renderConsolidatedPanel();
+      } else {
+        vConsol.classList.add('hidden');
+        vAnalyze.classList.remove('hidden');
+        tabA.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-blue-700 shadow-xs';
+        tabC.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
+        renderDocStrip();
+        renderAnalysisPanel();
+      }
+    }
+
+    function switchInputMode(mode) {
+      state.inputMode = mode;
+      const pFile = document.getElementById('inputFilePanel');
+      const pKey = document.getElementById('inputKeyPanel');
+      const bFile = document.getElementById('modeBtnFile');
+      const bKey = document.getElementById('modeBtnKey');
+
+      if (mode === 'key') {
+        pFile.classList.add('hidden');
+        pKey.classList.remove('hidden');
+        bKey.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-slate-900 shadow-xs';
+        bFile.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900';
+      } else {
+        pKey.classList.add('hidden');
+        pFile.classList.remove('hidden');
+        bFile.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all bg-white text-slate-900 shadow-xs';
+        bKey.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all text-slate-600 hover:text-slate-900';
+      }
+    }
+
+    function setTaxFilter(filter) {
+      state.activeTaxFilter = filter;
+      renderAnalysisPanel();
+    }
+
+    function setHistoryFilter(filter) {
+      state.historyFilter = filter;
+      renderConsolidatedPanel();
+    }
+
+    function toggleTaxCard(key) {
+      state.expandedTaxes[key] = !state.expandedTaxes[key];
+      renderAnalysisPanel();
+    }
+
+    function toggleItemsTable() {
+      state.showItemsTable = !state.showItemsTable;
+      renderAnalysisPanel();
+    }
+
+    function copyChave(chave) {
+      if (!chave) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(chave).then(() => showToast('Chave de 44 dígitos copiada!', 'success'));
+      } else {
+        showToast('Chave pronta: ' + chave, 'info');
+      }
+    }
+
+    function initApp() {
+      try {
+        const saved = sessionStorage.getItem('raiox_sefaz_cfg');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && typeof parsed === 'object') {
+            state.sefazConfig = {
+              endpointUrl: parsed.endpointUrl || '',
+              headerName: parsed.headerName || 'Authorization',
+              token: parsed.token || ''
+            };
+          }
+        }
+      } catch (_) {}
+      updateSefazButtonUI();
+
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('fileInput');
+
+      if (dropZone && fileInput) {
+        dropZone.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            handleFiles(e.target.files);
+            fileInput.value = '';
+          }
+        });
+        dropZone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          dropZone.classList.add('dropzone-active');
+        });
+        dropZone.addEventListener('dragleave', () => {
+          dropZone.classList.remove('dropzone-active');
+        });
+        dropZone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dropZone.classList.remove('dropzone-active');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            handleFiles(e.dataTransfer.files);
+          }
+        });
+      }
+
+      const chaveInput = document.getElementById('chaveInput');
+      const chaveHint = document.getElementById('chaveValidationHint');
+      if (chaveInput && chaveHint) {
+        chaveInput.addEventListener('input', () => {
+          const digits = onlyDigits(chaveInput.value);
+          if (digits.length === 0) {
+            chaveHint.className = 'text-slate-500 font-medium';
+            chaveHint.textContent = '0 / 44 dígitos — Validação oficial Módulo 11 SEFAZ ativa.';
+          } else if (digits.length < 44) {
+            chaveHint.className = 'text-slate-600 font-medium';
+            chaveHint.textContent = `${digits.length} / 44 dígitos digitados...`;
+          } else if (digits.length === 44) {
+            const dec = decodeChave44(digits);
+            if (dec.valid) {
+              chaveHint.className = 'text-emerald-700 font-bold';
+              chaveHint.textContent = `✓ Chave válida (Módulo 11) — ${dec.tipo} Nº ${dec.numero} • Emitente ${formatCnpjCpf(dec.cnpjEmit)} (${dec.uf})`;
+            } else {
+              chaveHint.className = 'text-rose-600 font-bold';
+              chaveHint.textContent = `✕ ${dec.reason}`;
+            }
+          } else {
+            chaveHint.className = 'text-rose-600 font-bold';
+            chaveHint.textContent = `Chave com dígitos a mais (${digits.length} / 44).`;
+          }
+        });
+
+        chaveInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            consultarPorChave();
+          }
+        });
+      }
+
+      renderAnalysisPanel();
+      renderConsolidatedPanel();
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>
